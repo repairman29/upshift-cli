@@ -1,0 +1,57 @@
+name: Feature request
+description: Suggest a new command, flag, ecosystem, migration template or integration.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. A clear problem statement matters more than a finished design.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what makes it hard with Upshift today?
+      placeholder: "When I upgrade ..., I have to ... by hand because ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How you would like it to work. Example commands or output help.
+      placeholder: "upshift upgrade --some-flag ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use now, or other tools that do this.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Scanning / reporting
+        - Upgrades and rollback
+        - AI explanations / fixes
+        - Migration templates
+        - Ecosystem support (Python, Ruby, Go, Rust ...)
+        - Monorepo / workspaces
+        - GitHub Action / CI
+        - Notifications / integrations
+        - Other
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I would be willing to open a pull request for this.
