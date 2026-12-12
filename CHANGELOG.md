@@ -2,32 +2,31 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
-## Unreleased
-
-### Fixes
-
-- **Batch upgrades now land on exact pins.** `upgrade --all-minor`/`--all-patch` used npm's `wanted`, which for `"x": "7.0.0"` is `7.0.0`, so it "upgraded" `7.0.0 → 7.0.0`. The target is now the newest of latest/wanted that the mode allows, and same-version entries are dropped.
-- **Batch upgrades work on a fresh checkout.** Without `node_modules`, npm omits `current` and every package was filtered out as "major". `current` now falls back to `wanted`.
-- `--all-minor` still applies in-range minor/patch updates to packages whose latest is a new major.
-- **No more silent green runs.** Batch mode without a terminal and without `--yes` used to print the prompt and exit 0 with nothing applied. It now fails with a pointer to `--yes`/`--dry-run`.
-- Batch mode exits 1 when any package fails to install or tests fail, and prints the package manager's reason instead of swallowing it.
-- Upgrades keep the declared range style (exact, `~`, `^`) and keep devDependencies in devDependencies. Before, an exact pin `"2.1.1"` became `"^2.1.3"`. This applies to single-package `upgrade` too.
-- `upgrade <pkg> --all` is rejected instead of ignoring `<pkg>`.
-- **`plan` and `suggest` no longer report "No outdated dependencies" when the scan failed.** A malformed package.json (which npm 10 answers with `{}` and exit 0), an `{"error": ...}` payload, or a yarn/pnpm error now fails the scan with the package manager's message, and `plan`/`suggest` exit 1.
-- `scan` reports a failed scan as a one-line `Error: ...` (exit 1) instead of an uncaught Node stack trace. With `--json` it prints `{"error": {"code", "message"}}` on stdout, with code `INVALID_PACKAGE_JSON`, `OUTDATED_FAILED` or `SCAN_FAILED`.
-- Vulnerability totals in notifications (Slack/Discord/webhook), `radar`, `workspaces` and `badge` now come from one shared helper that sums only the severity buckets (`info`…`critical`). npm's `total` key is no longer counted again (before, 1 high + 1 critical showed as 4), and malformed counts are ignored.
+## 0.5.8 (2026-12-12)
 
 ### Added
 
-- `upgrade --isolate`: install and test each package on its own and revert only the ones that fail (npm/yarn/pnpm).
-- `upgrade --report <file>`: JSON report of planned/upgraded/failed packages.
-- `pr-description --from-report <file>`: a PR body for what a batch run actually landed and what it held back.
-- `upgrade --help` documents exit codes and an unattended example.
+- **Free & unmetered BYOK and local AI.** `upshift explain --ai`, `upshift fix`, and `upshift audit --ai` are now 100% free and unmetered with your own API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) or local model (`OPENAI_BASE_URL` / `OLLAMA_HOST` for Ollama, LM Studio, vLLM, etc.) — zero credit deductions, zero 10-call cap, and native Anthropic Messages API support. Optional hosted credit metering applies only to Upshift Hosted AI (`UPSHIFT_API_TOKEN` + `UPSHIFT_AI_URL`), and missing-key paths never deduct credits. (#53)
+- **Privacy & telemetry opt-out.** Upgrade outcome telemetry now honours `DO_NOT_TRACK`, `UPSHIFT_NO_TELEMETRY`, `UPSHIFT_TELEMETRY=0`, and `"telemetry": false` in `.upshiftrc.json`, with a 1.5s timeout, non-fatal error handling, and full documentation in [docs/PRIVACY_AND_TELEMETRY.md](docs/PRIVACY_AND_TELEMETRY.md). (#42)
+- **Unattended batch upgrades.** Added `upshift upgrade --isolate` (install/test one package at a time, reverting only failures), `upshift upgrade --report <file>` (schemaVersion 1 JSON report), `upshift pr-description --from-report <file>`, and exit-code / CI guidance in `upshift upgrade --help`. (#34)
+- **Framework migration guides & ESLint 8→9 template.** Added verified migration guides for React 18→19, ESLint 8→9, Tailwind CSS 3→4, Next.js 14→15, Express 4→5, and Zod 3→4 ([docs/migrations/README.md](docs/migrations/README.md)), plus the bundled `eslint-8-9` template pinned to `9.39.5` (since `eslint@latest` is 10.x). (#46, #47, #52)
+- **Community & security docs.** Added [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), issue/PR templates, and the Charm VHS demo kit ([docs/demo/README.md](docs/demo/README.md)). (#41, #45)
+
+### Security
+
+- Blocked symlink write escapes in `fix` and `migrate`, redacted secrets (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `UPSHIFT_API_TOKEN`, webhook URLs, bearer tokens) from error output, and validated URLs before launching a browser. (#39, #53)
+
+### Fixes
+
+- **Batch & single-package upgrade reliability.** Exact pins now upgrade within their major while preserving declared range style (`""`, `~`, `^`) and `devDependencies` placement; fresh checkouts without `node_modules` fall back to `wanted`; non-TTY batch runs without `--yes` refuse instead of silently exiting 0; failed installs/tests exit 1; `upshift upgrade <pkg> --all` is rejected; `--skip-tests` is honoured; and `react`/`react-dom` peer rollbacks no longer leave mismatched versions. (#34, #50)
+- **Monorepo, `--json`, and multi-ecosystem hardening.** Hardened workspace detection, peer conflict handling, rollback integrity, and strict single-document `--json` output across `workspaces`, `radar`, `debt`, `license`, and `sbom`; hardened Python, Go, and Ruby adapters and bounded all outbound registry/API HTTP requests with configurable timeouts (`UPSHIFT_HTTP_TIMEOUT_MS`). (#36, #38)
+- **GitHub Action & `User-Agent`.** `action.yml` and `upshift schedule` now detect and set up `yarn` (Classic & Berry) and `pnpm` without failing on missing `package-lock.json`, keep scan stderr out of JSON output, and send the real CLI version in `User-Agent`. (#37)
+- **Scan, badge, and output correctness.** `scan`, `plan`, and `suggest` now fail cleanly when the package manager errors instead of reporting "No outdated dependencies"; vulnerability counts are summed from severity buckets via one shared helper (fixing double-counting of `total`); `NO_COLOR=1` is honoured; `badge` counts vulnerabilities in its score and escapes SVG/changelog output; config validation and exit codes are deterministic for `plan`, `suggest`, `notify`, and `init`; and edge cases were hardened across codemod, audit, interactive, and validators. (#40, #43, #44, #49, #51)
+- **Migration templates.** Repaired broken commands across bundled migration templates and fixed the React 19 codemod. (#48)
 
 ### Docs
 
-- README install now leads with `npx upshift-cli@latest` and the Node.js 20.17+ requirement, adds a quickstart, CI/Node badges, and a full command list.
-- New `src/docs.test.ts` guard: Markdown links must point at the public `repairman29/upshift-cli` repo, relative links/anchors must resolve, and every documented `upshift` command and flag must exist in the CLI.
+- README install now leads with `npx upshift-cli@latest` and Node.js 20.17+, adds CI/Node badges and a full command table, and `src/docs.test.ts` guards links, anchors, and CLI commands/flags across all Markdown docs. (#35)
 
 ## 0.5.7 (2026-12-12)
 
