@@ -15,6 +15,15 @@ export function notifyCommand(): Command {
     .option("--test", "Send a test notification")
     .option("--cwd <path>", "Project directory", process.cwd())
     .action(async (options) => {
+      const emptyFlags = findEmptyChannelFlags(options);
+      if (emptyFlags.length > 0) {
+        // Typical cause: `--slack "${{ secrets.X }}"` in CI with the secret unset. Exiting 0 here
+        // would make the scheduled workflow look green while nothing was ever delivered.
+        console.error(
+          `Error: ${emptyFlags.join(", ")} was given an empty URL (is the CI secret set?). No notification was sent.`
+        );
+        process.exit(1);
+      }
       if (options.slack) validateOrExit(webhookUrlSchema, options.slack);
       if (options.discord) validateOrExit(webhookUrlSchema, options.discord);
       if (options.webhook) validateOrExit(webhookUrlSchema, options.webhook);
@@ -27,6 +36,16 @@ export function notifyCommand(): Command {
         process.exit(1);
       }
     });
+}
+
+/** Channel flags that were passed explicitly but with an empty/blank value. */
+export function findEmptyChannelFlags(options: { slack?: unknown; discord?: unknown; webhook?: unknown }): string[] {
+  const empty: string[] = [];
+  for (const flag of ["slack", "discord", "webhook"] as const) {
+    const value = options[flag];
+    if (typeof value === "string" && value.trim() === "") empty.push(`--${flag}`);
+  }
+  return empty;
 }
 
 async function auditTotalsForNotify(
@@ -65,7 +84,9 @@ async function runNotify(options: {
   }
 
   if (!config.slack && !config.discord && !config.webhook) {
-    console.log(chalk.yellow("No notification channels configured.\n"));
+    // Nothing was sent: report on stderr and fail so CI doesn't treat a no-op as success.
+    process.exitCode = 1;
+    console.error(chalk.yellow("No notification channels configured; nothing was sent.\n"));
     console.log("Configure with:");
     console.log(chalk.cyan("  --slack <webhook-url>") + "     Slack incoming webhook");
     console.log(chalk.cyan("  --discord <webhook-url>") + "   Discord webhook");

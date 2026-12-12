@@ -1,6 +1,16 @@
 import { Command } from "commander";
 import { runPlan } from "../lib/plan.js";
 
+const PLAN_MODES = ["all", "minor", "patch"] as const;
+type PlanMode = (typeof PLAN_MODES)[number];
+
+/** Validate --mode; an unknown value used to silently widen to "all". */
+export function parsePlanMode(value: unknown): PlanMode {
+  const mode = value ?? "all";
+  if (typeof mode === "string" && (PLAN_MODES as readonly string[]).includes(mode)) return mode as PlanMode;
+  throw new Error(`Invalid --mode ${JSON.stringify(mode)}. Expected one of: ${PLAN_MODES.join(", ")}.`);
+}
+
 export function planCommand(): Command {
   return new Command("plan")
     .description("Multi-step upgrade plan: ordered list of upgrades (dependency order, risk)")
@@ -8,11 +18,12 @@ export function planCommand(): Command {
     .option("--mode <mode>", "all | minor | patch", "all")
     .option("--cwd <path>", "Project directory", process.cwd())
     .action(async (options) => {
-      const mode = (options.mode ?? "all") as "all" | "minor" | "patch";
-      await runPlan({
-        cwd: options.cwd,
-        json: options.json,
-        mode: ["all", "minor", "patch"].includes(mode) ? mode : "all",
-      });
+      try {
+        const mode = parsePlanMode(options.mode);
+        await runPlan({ cwd: options.cwd, json: options.json, mode });
+      } catch (error) {
+        console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+        process.exitCode = 1;
+      }
     });
 }

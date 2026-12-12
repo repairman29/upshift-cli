@@ -55,7 +55,8 @@ export type UpshiftConfig = {
   testCommand?: string | string[];
 };
 
-const CONFIG_FILES = [".upshiftrc.json", ".upshiftrc", "upshift.config.json"];
+/** Config filenames in precedence order: the first one that exists wins. */
+export const CONFIG_FILES = [".upshiftrc.json", ".upshiftrc", "upshift.config.json"] as const;
 
 const DEFAULT_CONFIG: UpshiftConfig = {
   ignore: [],
@@ -88,15 +89,29 @@ export function loadConfig(cwd: string = process.cwd()): UpshiftConfig {
   for (const filename of CONFIG_FILES) {
     const configPath = path.join(resolvedCwd, filename);
     if (existsSync(configPath)) {
+      let parsed: unknown;
       try {
-        const raw = readFileSync(configPath, "utf8");
-        const userConfig = JSON.parse(raw) as Partial<UpshiftConfig>;
-        const merged = mergeConfig(DEFAULT_CONFIG, userConfig);
-        configCache.set(resolvedCwd, merged);
-        return merged;
+        // Strip a UTF-8 BOM (common from Windows editors) so it doesn't make JSON.parse fail.
+        const raw = readFileSync(configPath, "utf8").replace(/^\uFEFF/, "");
+        parsed = JSON.parse(raw);
       } catch (error) {
-        console.warn(`Warning: Failed to parse ${filename}: ${error}`);
+        const reason = error instanceof Error ? error.message : String(error);
+        console.warn(`Warning: Failed to parse ${filename}: ${reason} (ignoring this file)`);
+        continue;
       }
+      if (!isPlainObject(parsed)) {
+        console.warn(
+          `Warning: Failed to parse ${filename}: expected a JSON object at the top level, got ${describeType(parsed)} (ignoring this file)`
+        );
+        continue;
+      }
+      const { config: userConfig, problems } = sanitizeUserConfig(parsed);
+      for (const problem of problems) {
+        console.warn(`Warning: ${filename}: ${problem} (ignoring this setting)`);
+      }
+      const merged = mergeConfig(DEFAULT_CONFIG, userConfig);
+      configCache.set(resolvedCwd, merged);
+      return merged;
     }
   }
 
@@ -106,6 +121,135 @@ export function loadConfig(cwd: string = process.cwd()): UpshiftConfig {
 
 export function clearConfigCache(): void {
   configCache.clear();
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function describeType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  return `a ${typeof value}`;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+
+function isArrayOf<T extends string>(value: unknown, allowed: readonly T[]): value is T[] {
+  return (
+    Array.isArray(value) && value.every((v) => typeof v === "string" && (allowed as readonly string[]).includes(v))
+  );
+}
+
+/**
+ * Drop config values whose type would crash or silently misbehave downstream
+ * (e.g. `blockRisk: "high"` instead of `["high"]`), reporting each one, while
+ * keeping every valid setting. Unknown keys are passed through untouched.
+ */
+export function sanitizeUserConfig(input: Record<string, unknown>): {
+  config: Partial<UpshiftConfig>;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  const out: Record<string, unknown> = { ...input };
+
+  const drop = (obj: Record<string, unknown>, key: string, label: string, expected: string) => {
+    problems.push(`"${label}" must be ${expected}, got ${describeType(obj[key])}`);
+    delete obj[key];
+  };
+  const check = (
+    obj: Record<string, unknown>,
+    key: string,
+    label: string,
+    ok: (v: unknown) => boolean,
+    expected: string
+  ) => {
+    if (obj[key] !== undefined && !ok(obj[key])) drop(obj, key, label, expected);
+  };
+
+  check(out, "ignore", "ignore", isStringArray, "an array of strings");
+  check(out, "autoTest", "autoTest", (v) => typeof v === "boolean", "a boolean");
+  check(out, "autoConfirm", "autoConfirm", (v) => typeof v === "boolean", "a boolean");
+  check(
+    out,
+    "testCommand",
+    "testCommand",
+    (v) => typeof v === "string" || isStringArray(v),
+    "a string or an array of strings"
+  );
+
+  for (const section of ["ai", "scan", "approval", "upgradePolicy", "registry"] as const) {
+    if (out[section] === undefined) continue;
+    if (!isPlainObject(out[section])) {
+      drop(out, section, section, "an object");
+      continue;
+    }
+    out[section] = { ...(out[section] as Record<string, unknown>) };
+  }
+
+  const ai = out.ai as Record<string, unknown> | undefined;
+  if (ai) {
+    check(ai, "autoEnable", "ai.autoEnable", (v) => typeof v === "boolean", "a boolean");
+    check(
+      ai,
+      "maxCredits",
+      "ai.maxCredits",
+      (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
+      "a non-negative number"
+    );
+  }
+
+  const scan = out.scan as Record<string, unknown> | undefined;
+  if (scan) {
+    check(scan, "exclude", "scan.exclude", isStringArray, "an array of strings");
+    check(
+      scan,
+      "minSeverity",
+      "scan.minSeverity",
+      (v) => typeof v === "string" && ["low", "moderate", "high", "critical"].includes(v),
+      'one of "low", "moderate", "high", "critical"'
+    );
+  }
+
+  const approval = out.approval as Record<string, unknown> | undefined;
+  if (approval) {
+    check(
+      approval,
+      "mode",
+      "approval.mode",
+      (v) => typeof v === "string" && ["prompt", "none", "webhook"].includes(v),
+      'one of "prompt", "none", "webhook"'
+    );
+    check(
+      approval,
+      "requireFor",
+      "approval.requireFor",
+      (v) => isArrayOf(v, ["major", "all"] as const),
+      'an array containing only "major" and/or "all"'
+    );
+    check(approval, "webhookUrl", "approval.webhookUrl", (v) => typeof v === "string", "a string");
+  }
+
+  const policy = out.upgradePolicy as Record<string, unknown> | undefined;
+  if (policy) {
+    check(
+      policy,
+      "blockRisk",
+      "upgradePolicy.blockRisk",
+      (v) => isArrayOf(v, ["high", "medium"] as const),
+      'an array containing only "high" and/or "medium"'
+    );
+  }
+
+  const registry = out.registry as Record<string, unknown> | undefined;
+  if (registry) {
+    check(registry, "url", "registry.url", (v) => typeof v === "string", "a string");
+    check(registry, "token", "registry.token", (v) => typeof v === "string", "a string");
+  }
+
+  return { config: out as Partial<UpshiftConfig>, problems };
 }
 
 function mergeConfig(defaults: UpshiftConfig, user: Partial<UpshiftConfig>): UpshiftConfig {
@@ -139,8 +283,9 @@ export function shouldIgnorePackage(config: UpshiftConfig, packageName: string):
 
   return config.ignore.some((pattern) => {
     if (pattern.includes("*")) {
-      // Simple glob matching
-      const regex = new RegExp("^" + pattern.replace(/\*/g, ".*") + "$");
+      // Simple glob matching: only `*` is special; everything else (e.g. `.`, `+`) is literal.
+      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp("^" + escaped.replace(/\*/g, ".*") + "$");
       return regex.test(packageName);
     }
     return packageName === pattern;
