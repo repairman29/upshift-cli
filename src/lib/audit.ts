@@ -55,6 +55,10 @@ export async function runAudit(options: AuditOptions): Promise<void> {
 
     if (auditData.vulnerabilities.length === 0) {
       spinner.succeed("No vulnerabilities found!");
+      // Keep the --json contract: always emit a JSON document, even when the result is empty.
+      if (options.json) {
+        process.stdout.write(JSON.stringify(auditData, null, 2) + "\n");
+      }
       return;
     }
 
@@ -95,23 +99,47 @@ function detectPackageManager(cwd: string): "npm" | "yarn" | "pnpm" {
   return "npm";
 }
 
-function parseNpmAudit(stdout: string): AuditResult {
-  if (!stdout.trim()) {
-    return {
-      vulnerabilities: [],
-      summary: { total: 0, critical: 0, high: 0, moderate: 0, low: 0, info: 0 },
-    };
-  }
+const SEVERITIES: ReadonlyArray<Vulnerability["severity"]> = ["info", "low", "moderate", "high", "critical"];
 
-  const data = JSON.parse(stdout) as {
+function normalizeSeverity(value: unknown): Vulnerability["severity"] {
+  return typeof value === "string" && (SEVERITIES as readonly string[]).includes(value)
+    ? (value as Vulnerability["severity"])
+    : "info";
+}
+
+/**
+ * Parse `npm audit --json` (v7+ format) output.
+ * - Empty output → empty result.
+ * - Non-JSON output or npm's `{ "error": { ... } }` payload (e.g. missing lockfile, registry offline)
+ *   → a clear Error instead of a raw SyntaxError or a silent "no vulnerabilities".
+ * - Missing/odd fields (`via`, `name`, `severity`, `range`) are tolerated.
+ * - Summary counts fall back to counting the parsed vulnerabilities when `metadata` is absent.
+ */
+export function parseNpmAudit(stdout: string): AuditResult {
+  const empty: AuditResult = {
+    vulnerabilities: [],
+    summary: { total: 0, critical: 0, high: 0, moderate: 0, low: 0, info: 0 },
+  };
+  if (!stdout.trim()) return empty;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    throw new Error("Could not parse `npm audit --json` output (is a package-lock.json present?).");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty;
+
+  const data = parsed as {
+    error?: { code?: unknown; summary?: unknown };
     vulnerabilities?: Record<
       string,
       {
-        name: string;
-        severity: string;
-        via: Array<string | { title?: string; url?: string }>;
-        range: string;
-        fixAvailable: boolean | { name: string; version: string };
+        name?: string;
+        severity?: string;
+        via?: Array<string | { title?: string; url?: string }>;
+        range?: string;
+        fixAvailable?: boolean | { name: string; version: string };
         isDirect?: boolean;
       }
     >;
@@ -120,28 +148,43 @@ function parseNpmAudit(stdout: string): AuditResult {
     };
   };
 
-  const vulnerabilities: Vulnerability[] = Object.values(data.vulnerabilities ?? {}).map((v) => ({
-    name: v.name,
-    severity: v.severity as Vulnerability["severity"],
-    title: extractTitle(v.via),
-    url: extractUrl(v.via),
-    range: v.range,
-    fixAvailable: Boolean(v.fixAvailable),
-    fixVersion: typeof v.fixAvailable === "object" ? v.fixAvailable.version : undefined,
-    isDirect: v.isDirect ?? false,
-  }));
+  if (data.error && typeof data.error === "object") {
+    const code = typeof data.error.code === "string" ? `${data.error.code}: ` : "";
+    const summary = typeof data.error.summary === "string" && data.error.summary ? data.error.summary : "unknown error";
+    throw new Error(`npm audit failed: ${code}${summary}`);
+  }
 
-  const counts = data.metadata?.vulnerabilities ?? {};
+  const vulnerabilities: Vulnerability[] = Object.entries(data.vulnerabilities ?? {})
+    .filter(([, v]) => v && typeof v === "object")
+    .map(([key, v]) => {
+      const via = Array.isArray(v.via) ? v.via : [];
+      const fix = v.fixAvailable;
+      return {
+        name: typeof v.name === "string" && v.name ? v.name : key,
+        severity: normalizeSeverity(v.severity),
+        title: extractTitle(via),
+        url: extractUrl(via),
+        range: typeof v.range === "string" ? v.range : "*",
+        fixAvailable: Boolean(fix),
+        fixVersion: fix && typeof fix === "object" && typeof fix.version === "string" ? fix.version : undefined,
+        isDirect: v.isDirect ?? false,
+      };
+    });
+
+  const counted = { critical: 0, high: 0, moderate: 0, low: 0, info: 0 };
+  for (const v of vulnerabilities) counted[v.severity]++;
+  const meta = data.metadata?.vulnerabilities;
+  const pick = (k: keyof typeof counted) => (meta && typeof meta[k] === "number" ? meta[k] : counted[k]);
 
   return {
     vulnerabilities,
     summary: {
       total: vulnerabilities.length,
-      critical: counts.critical ?? 0,
-      high: counts.high ?? 0,
-      moderate: counts.moderate ?? 0,
-      low: counts.low ?? 0,
-      info: counts.info ?? 0,
+      critical: pick("critical"),
+      high: pick("high"),
+      moderate: pick("moderate"),
+      low: pick("low"),
+      info: pick("info"),
     },
   };
 }
