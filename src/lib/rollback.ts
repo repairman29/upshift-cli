@@ -1,9 +1,11 @@
 import chalk from "chalk";
 import ora from "ora";
-import { existsSync, readdirSync, copyFileSync, rmSync } from "fs";
+import { existsSync, readdirSync, rmSync } from "fs";
 import path from "path";
 import { select, confirm } from "@inquirer/prompts";
 import { detectPackageManager, reinstallDependencies } from "./package-manager.js";
+import { describeBackupFiles, restoreBackupFiles } from "./backup.js";
+import { findLockfileRoot } from "./monorepo.js";
 
 export type RollbackOptions = {
   cwd: string;
@@ -132,7 +134,7 @@ function getBackups(backupRoot: string): BackupInfo[] {
 
   return entries.map((timestamp) => {
     const backupPath = path.join(backupRoot, timestamp);
-    const files = readdirSync(backupPath);
+    const files = describeBackupFiles(backupPath);
 
     // Parse timestamp: 2024-01-15T10-30-00-000Z
     const date = new Date(
@@ -171,25 +173,47 @@ async function restoreBackup(cwd: string, backup: BackupInfo): Promise<void> {
   const spinner = ora("Restoring backup...").start();
 
   try {
-    // Copy files back
-    for (const file of backup.files) {
-      const src = path.join(backup.path, file);
-      const dest = path.join(cwd, file);
-
-      if (existsSync(src)) {
-        copyFileSync(src, dest);
-      }
+    // Copy files back (atomic per file; files created after the backup are removed)
+    const result = restoreBackupFiles(cwd, backup.path);
+    if (result.restored.length === 0 && result.removed.length === 0) {
+      const why = result.skipped.map((s) => `${s.path}: ${s.reason}`).join("; ");
+      throw new Error(`Nothing could be restored from ${backup.path}${why ? ` (${why})` : ""}`);
     }
 
     spinner.text = "Reinstalling dependencies...";
 
-    // Reinstall
-    await reinstallDependencies(cwd, detectPackageManager(cwd));
+    // Reinstall. Files are already restored at this point, so a failed reinstall is reported
+    // with a manual next step instead of failing the rollback outright.
+    let reinstallError: string | null = null;
+    const touchesNode = [...result.restored, ...result.removed].some((f) =>
+      /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(f)
+    );
+    let pmName = "npm";
+    if (touchesNode) {
+      try {
+        const lockRoot = findLockfileRoot(cwd);
+        const pm = detectPackageManager(lockRoot.lockfile ? lockRoot.dir : cwd);
+        pmName = pm;
+        await reinstallDependencies(cwd, pm);
+      } catch (err) {
+        reinstallError = err instanceof Error ? err.message : String(err);
+      }
+    }
 
-    spinner.succeed("Rollback complete");
+    if (reinstallError) {
+      spinner.warn("Files restored; reinstall failed");
+      console.log(chalk.yellow(`  ${reinstallError}`));
+      console.log(chalk.yellow(`  Run \`${pmName} install\` manually to resync node_modules.`));
+      process.exitCode = 1;
+    } else {
+      spinner.succeed("Rollback complete");
+    }
 
     console.log(chalk.green(`\n✔ Restored to ${formatDate(backup.date)}`));
-    console.log(chalk.gray("  Files restored: " + backup.files.join(", ")));
+    if (result.restored.length) console.log(chalk.gray("  Files restored: " + result.restored.join(", ")));
+    if (result.removed.length)
+      console.log(chalk.gray("  Files removed (created after backup): " + result.removed.join(", ")));
+    for (const s of result.skipped) console.log(chalk.yellow(`  Skipped ${s.path}: ${s.reason}`));
     console.log("");
   } catch (error) {
     spinner.fail("Rollback failed");

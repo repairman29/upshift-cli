@@ -1,15 +1,9 @@
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, statSync } from "fs";
 import path from "path";
 import { glob } from "glob";
 
 export type MonorepoType =
-  | "npm-workspaces"
-  | "yarn-workspaces"
-  | "pnpm-workspaces"
-  | "lerna"
-  | "turborepo"
-  | "nx"
-  | "none";
+  "npm-workspaces" | "yarn-workspaces" | "pnpm-workspaces" | "lerna" | "turborepo" | "nx" | "none";
 
 export type WorkspaceInfo = {
   name: string;
@@ -19,6 +13,7 @@ export type WorkspaceInfo = {
     version: string;
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
   };
 };
 
@@ -26,6 +21,40 @@ export type MonorepoInfo = {
   type: MonorepoType;
   root: string;
   workspaces: WorkspaceInfo[];
+  /** Workspace directories that matched a pattern but whose package.json could not be read. */
+  invalidWorkspaces?: Array<{ path: string; reason: string }>;
+};
+
+/** Thrown when a monorepo config file (package.json, lerna.json, pnpm-workspace.yaml) is unreadable. */
+export class MonorepoConfigError extends Error {
+  readonly code = "INVALID_MONOREPO_CONFIG";
+  constructor(
+    readonly file: string,
+    detail: string
+  ) {
+    super(`Could not read ${file}: ${detail}. Fix the file (or run from a different --cwd) and try again.`);
+    this.name = "MonorepoConfigError";
+  }
+}
+
+function readJsonFile<T>(file: string): T {
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (err) {
+    throw new MonorepoConfigError(file, err instanceof Error ? err.message : String(err));
+  }
+  try {
+    // Tolerate a UTF-8 BOM, which some Windows editors add.
+    return JSON.parse(raw.replace(/^﻿/, "")) as T;
+  } catch (err) {
+    throw new MonorepoConfigError(file, `invalid JSON (${err instanceof Error ? err.message : String(err)})`);
+  }
+}
+
+type RootPackageJson = {
+  workspaces?: string[] | { packages?: string[] };
+  packageManager?: string;
 };
 
 export function detectMonorepo(cwd: string): MonorepoInfo {
@@ -35,177 +64,300 @@ export function detectMonorepo(cwd: string): MonorepoInfo {
     return { type: "none", root: cwd, workspaces: [] };
   }
 
-  const workspaces = getWorkspaces(cwd, type);
+  const { workspaces, invalid } = getWorkspaces(cwd, type);
 
-  return {
-    type,
-    root: cwd,
-    workspaces,
-  };
+  const info: MonorepoInfo = { type, root: cwd, workspaces };
+  if (invalid.length > 0) info.invalidWorkspaces = invalid;
+  return info;
+}
+
+function readRootPackageJson(cwd: string): RootPackageJson | null {
+  const packageJsonPath = path.join(cwd, "package.json");
+  if (!existsSync(packageJsonPath)) return null;
+  return readJsonFile<RootPackageJson>(packageJsonPath);
 }
 
 function detectMonorepoType(cwd: string): MonorepoType {
-  const packageJsonPath = path.join(cwd, "package.json");
+  // Config files take precedence over package.json "workspaces".
+  if (existsSync(path.join(cwd, "pnpm-workspace.yaml"))) return "pnpm-workspaces";
+  if (existsSync(path.join(cwd, "lerna.json"))) return "lerna";
+  if (existsSync(path.join(cwd, "turbo.json"))) return "turborepo";
+  if (existsSync(path.join(cwd, "nx.json"))) return "nx";
 
-  // Check for monorepo config files
-  if (existsSync(path.join(cwd, "pnpm-workspace.yaml"))) {
-    return "pnpm-workspaces";
-  }
-
-  if (existsSync(path.join(cwd, "lerna.json"))) {
-    return "lerna";
-  }
-
-  if (existsSync(path.join(cwd, "turbo.json"))) {
-    return "turborepo";
-  }
-
-  if (existsSync(path.join(cwd, "nx.json"))) {
-    return "nx";
-  }
-
-  // Check package.json for workspaces
-  if (existsSync(packageJsonPath)) {
-    const raw = readFileSync(packageJsonPath, "utf8");
-    const pkg = JSON.parse(raw) as {
-      workspaces?: string[] | { packages?: string[] };
-    };
-
-    if (pkg.workspaces) {
-      // Check if yarn.lock exists to determine yarn vs npm
-      if (existsSync(path.join(cwd, "yarn.lock"))) {
-        return "yarn-workspaces";
-      }
-      return "npm-workspaces";
+  const pkg = readRootPackageJson(cwd);
+  if (pkg && getNpmWorkspacePatternsFrom(pkg).length > 0) {
+    const pmField = typeof pkg.packageManager === "string" ? pkg.packageManager : "";
+    if (
+      existsSync(path.join(cwd, "yarn.lock")) ||
+      existsSync(path.join(cwd, ".yarnrc.yml")) ||
+      pmField.startsWith("yarn@")
+    ) {
+      return "yarn-workspaces";
     }
+    return "npm-workspaces";
   }
 
   return "none";
 }
 
-function getWorkspaces(cwd: string, type: MonorepoType): WorkspaceInfo[] {
-  let patterns: string[] = [];
-
-  if (type === "pnpm-workspaces") {
-    patterns = getPnpmWorkspacePatterns(cwd);
-  } else if (type === "lerna") {
-    patterns = getLernaWorkspacePatterns(cwd);
-  } else if (type === "npm-workspaces" || type === "yarn-workspaces") {
-    patterns = getNpmWorkspacePatterns(cwd);
-  } else if (type === "turborepo" || type === "nx") {
-    // Turborepo and Nx typically use npm/yarn/pnpm workspaces under the hood
-    patterns = getNpmWorkspacePatterns(cwd);
-    if (patterns.length === 0) {
-      patterns = getPnpmWorkspacePatterns(cwd);
-    }
+function getWorkspacePatterns(cwd: string, type: MonorepoType): string[] {
+  if (type === "pnpm-workspaces") return getPnpmWorkspacePatterns(cwd);
+  if (type === "npm-workspaces" || type === "yarn-workspaces") return getNpmWorkspacePatterns(cwd);
+  if (type === "lerna") {
+    const lerna = getLernaWorkspacePatterns(cwd);
+    if (lerna) return lerna;
+    // Lerna v7+ defers to the package manager's workspaces when "packages" is unset.
+    const npm = getNpmWorkspacePatterns(cwd);
+    if (npm.length > 0) return npm;
+    const pnpm = getPnpmWorkspacePatterns(cwd);
+    return pnpm.length > 0 ? pnpm : ["packages/*"];
   }
-
-  if (patterns.length === 0) {
-    return [];
+  if (type === "turborepo" || type === "nx") {
+    // Turborepo and Nx use npm/yarn/pnpm workspaces under the hood.
+    const npm = getNpmWorkspacePatterns(cwd);
+    return npm.length > 0 ? npm : getPnpmWorkspacePatterns(cwd);
   }
-
-  // Expand glob patterns to find workspace directories
-  const workspaceDirs: string[] = [];
-
-  for (const pattern of patterns) {
-    // Handle glob patterns
-    if (pattern.includes("*")) {
-      const matches = glob.sync(pattern, {
-        cwd,
-        absolute: false,
-        ignore: ["**/node_modules/**"],
-      });
-      workspaceDirs.push(...matches);
-    } else {
-      // Direct path
-      if (existsSync(path.join(cwd, pattern, "package.json"))) {
-        workspaceDirs.push(pattern);
-      }
-    }
-  }
-
-  // Load workspace info
-  const workspaces: WorkspaceInfo[] = [];
-
-  for (const dir of workspaceDirs) {
-    const fullPath = path.join(cwd, dir);
-    const pkgPath = path.join(fullPath, "package.json");
-
-    if (existsSync(pkgPath)) {
-      try {
-        const raw = readFileSync(pkgPath, "utf8");
-        const pkg = JSON.parse(raw);
-
-        workspaces.push({
-          name: pkg.name || dir,
-          path: fullPath,
-          packageJson: pkg,
-        });
-      } catch {
-        // Skip invalid package.json
-      }
-    }
-  }
-
-  return workspaces;
+  return [];
 }
 
-function getPnpmWorkspacePatterns(cwd: string): string[] {
-  const configPath = path.join(cwd, "pnpm-workspace.yaml");
+/** Normalise a workspace pattern: posix separators, no leading "./", no trailing "/". */
+function normalisePattern(pattern: string): string {
+  return pattern
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^(\.\/)+/, "")
+    .replace(/\/+$/, "");
+}
 
-  if (!existsSync(configPath)) return [];
+/**
+ * Expand workspace patterns into workspace directories (relative to cwd, posix, sorted, unique).
+ * Supports globs (`*`, `**`, `?`, `{a,b}`), literal paths and `!negated` exclusions as used by
+ * npm, yarn and pnpm. Only directories that contain a package.json are returned; node_modules
+ * and the root itself are never treated as a workspace.
+ */
+export function expandWorkspacePatterns(cwd: string, patterns: string[]): string[] {
+  const includes: string[] = [];
+  const excludes: string[] = [];
+  for (const raw of patterns) {
+    if (typeof raw !== "string") continue;
+    const negated = raw.trim().startsWith("!");
+    const p = normalisePattern(negated ? raw.trim().slice(1) : raw);
+    if (!p) continue;
+    (negated ? excludes : includes).push(p);
+  }
+  if (includes.length === 0) return [];
 
-  const raw = readFileSync(configPath, "utf8");
+  const dirs = new Set<string>();
+  for (const pattern of includes) {
+    if (pattern === ".") continue;
+    const matches = glob.sync(`${pattern}/package.json`, {
+      cwd,
+      posix: true,
+      dot: false,
+      ignore: ["**/node_modules/**", ...excludes.map((e) => `${e}/package.json`)],
+    });
+    for (const match of matches) {
+      const dir = path.posix.dirname(match.replace(/\\/g, "/"));
+      if (dir && dir !== ".") dirs.add(dir);
+    }
+  }
 
-  // Simple YAML parsing for packages array
-  const packagesMatch = raw.match(/packages:\s*\n((?:\s+-\s*.+\n?)+)/);
-  if (!packagesMatch) return [];
+  return [...dirs].sort();
+}
 
-  const lines = packagesMatch[1].split("\n");
+function getWorkspaces(
+  cwd: string,
+  type: MonorepoType
+): { workspaces: WorkspaceInfo[]; invalid: Array<{ path: string; reason: string }> } {
+  const patterns = getWorkspacePatterns(cwd, type);
+  const workspaces: WorkspaceInfo[] = [];
+  const invalid: Array<{ path: string; reason: string }> = [];
+
+  for (const dir of expandWorkspacePatterns(cwd, patterns)) {
+    const fullPath = path.join(cwd, dir);
+    const pkgPath = path.join(fullPath, "package.json");
+    try {
+      const pkg = readJsonFile<WorkspaceInfo["packageJson"]>(pkgPath);
+      if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) {
+        invalid.push({ path: fullPath, reason: "package.json is not an object" });
+        continue;
+      }
+      workspaces.push({
+        name: typeof pkg.name === "string" && pkg.name ? pkg.name : dir,
+        path: fullPath,
+        packageJson: pkg,
+      });
+    } catch (err) {
+      invalid.push({ path: fullPath, reason: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  return { workspaces, invalid };
+}
+
+/**
+ * Parse the `packages:` list from pnpm-workspace.yaml without a YAML dependency.
+ * Handles block lists, inline flow lists (`packages: ['a/*', "b"]`), comments, quotes and CRLF.
+ */
+export function parsePnpmWorkspaceYaml(raw: string): string[] {
+  const lines = raw.replace(/^﻿/, "").split(/\r?\n/);
   const patterns: string[] = [];
 
-  for (const line of lines) {
-    const match = line.match(/^\s*-\s*['"]?([^'"]+)['"]?\s*$/);
-    if (match) {
-      patterns.push(match[1]);
+  const stripComment = (s: string): string => {
+    // Remove a trailing "# comment" that is not inside quotes.
+    let quote: string | null = null;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === "'" || ch === '"') {
+        quote = ch;
+      } else if (ch === "#" && (i === 0 || /\s/.test(s[i - 1]))) {
+        return s.slice(0, i);
+      }
     }
+    return s;
+  };
+  const unquote = (s: string): string => {
+    const t = s.trim();
+    if (t.length >= 2 && (t[0] === "'" || t[0] === '"') && t[t.length - 1] === t[0]) return t.slice(1, -1);
+    return t;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const keyMatch = stripComment(lines[i]).match(/^packages\s*:\s*(.*)$/);
+    if (!keyMatch) continue;
+
+    const rest = keyMatch[1].trim();
+    if (rest.startsWith("[")) {
+      // Flow sequence, possibly spanning several lines.
+      let flow = rest;
+      while (!flow.includes("]") && i + 1 < lines.length) flow += " " + stripComment(lines[++i]).trim();
+      const inner = flow.slice(1, flow.includes("]") ? flow.indexOf("]") : undefined);
+      for (const part of inner.split(",")) {
+        const v = unquote(part);
+        if (v) patterns.push(v);
+      }
+      break;
+    }
+
+    // Block sequence: consume "- item" lines (blank and comment-only lines allowed) until dedent.
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = stripComment(lines[j]);
+      if (!line.trim()) continue;
+      const item = line.match(/^\s*-\s*(.*)$/);
+      if (!item) break;
+      const v = unquote(item[1]);
+      if (v) patterns.push(v);
+    }
+    break;
   }
 
   return patterns;
 }
 
-function getLernaWorkspacePatterns(cwd: string): string[] {
+function getPnpmWorkspacePatterns(cwd: string): string[] {
+  const configPath = path.join(cwd, "pnpm-workspace.yaml");
+  if (!existsSync(configPath)) return [];
+  try {
+    return parsePnpmWorkspaceYaml(readFileSync(configPath, "utf8"));
+  } catch (err) {
+    throw new MonorepoConfigError(configPath, err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** Returns null when lerna.json does not list packages (so callers can fall back to workspaces). */
+function getLernaWorkspacePatterns(cwd: string): string[] | null {
   const configPath = path.join(cwd, "lerna.json");
+  if (!existsSync(configPath)) return null;
+  const config = readJsonFile<{ packages?: unknown }>(configPath);
+  if (Array.isArray(config?.packages) && config.packages.length > 0) {
+    return config.packages.filter((p): p is string => typeof p === "string");
+  }
+  return null;
+}
 
-  if (!existsSync(configPath)) return ["packages/*"];
-
-  const raw = readFileSync(configPath, "utf8");
-  const config = JSON.parse(raw) as { packages?: string[] };
-
-  return config.packages || ["packages/*"];
+function getNpmWorkspacePatternsFrom(pkg: RootPackageJson): string[] {
+  const ws = pkg.workspaces;
+  if (!ws) return [];
+  const list = Array.isArray(ws) ? ws : Array.isArray(ws.packages) ? ws.packages : [];
+  return list.filter((p): p is string => typeof p === "string" && p.trim().length > 0);
 }
 
 function getNpmWorkspacePatterns(cwd: string): string[] {
-  const packageJsonPath = path.join(cwd, "package.json");
-
-  if (!existsSync(packageJsonPath)) return [];
-
-  const raw = readFileSync(packageJsonPath, "utf8");
-  const pkg = JSON.parse(raw) as {
-    workspaces?: string[] | { packages?: string[] };
-  };
-
-  if (!pkg.workspaces) return [];
-
-  if (Array.isArray(pkg.workspaces)) {
-    return pkg.workspaces;
-  }
-
-  return pkg.workspaces.packages || [];
+  const pkg = readRootPackageJson(cwd);
+  return pkg ? getNpmWorkspacePatternsFrom(pkg) : [];
 }
 
-export function getAllDependencies(monorepo: MonorepoInfo): Map<string, { version: string; workspaces: string[] }> {
-  const deps = new Map<string, { version: string; workspaces: string[] }>();
+/**
+ * Walk up from `startDir` to find the monorepo root that owns it.
+ * Returns null when `startDir` is not inside a workspace (or is a standalone package).
+ * Ancestors with unreadable config files are skipped rather than failing the lookup.
+ */
+export function findWorkspaceRoot(startDir: string): MonorepoInfo | null {
+  const start = path.resolve(startDir);
+  let dir = start;
+  for (let depth = 0; depth < 64; depth++) {
+    try {
+      const info = detectMonorepo(dir);
+      if (info.type !== "none") {
+        if (dir === start) return info;
+        const owns = info.workspaces.some((ws) => path.resolve(ws.path) === start);
+        if (owns) return info;
+      }
+    } catch {
+      // Unreadable config in an ancestor: keep walking.
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+const LOCKFILES = ["pnpm-lock.yaml", "yarn.lock", "package-lock.json", "npm-shrinkwrap.json"] as const;
+export type LockfileName = (typeof LOCKFILES)[number];
+
+/**
+ * Locate the directory whose lockfile governs installs in `cwd`.
+ * In a workspace package the lockfile lives at the workspace root, not next to the package.json.
+ */
+export function findLockfileRoot(cwd: string): { dir: string; lockfile: LockfileName | null } {
+  const has = (dir: string): LockfileName | null => {
+    for (const lf of LOCKFILES) {
+      const p = path.join(dir, lf);
+      try {
+        if (existsSync(p) && statSync(p).isFile()) return lf;
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  };
+
+  const local = has(cwd);
+  if (local) return { dir: cwd, lockfile: local };
+
+  const root = findWorkspaceRoot(cwd);
+  if (root && path.resolve(root.root) !== path.resolve(cwd)) {
+    const rootLock = has(root.root);
+    if (rootLock) return { dir: root.root, lockfile: rootLock };
+  }
+  return { dir: cwd, lockfile: null };
+}
+
+export type SharedDependency = {
+  /** Unique version specs joined with ", " (kept for backwards-compatible output). */
+  version: string;
+  /** Unique version specs, in first-seen order. */
+  versions: string[];
+  workspaces: string[];
+  /** True when workspaces disagree on the spec (ignoring `workspace:` protocol links). */
+  hasConflict: boolean;
+};
+
+export function getAllDependencies(monorepo: MonorepoInfo): Map<string, SharedDependency> {
+  const deps = new Map<string, SharedDependency>();
 
   for (const workspace of monorepo.workspaces) {
     const allDeps = {
@@ -213,17 +365,17 @@ export function getAllDependencies(monorepo: MonorepoInfo): Map<string, { versio
       ...workspace.packageJson.devDependencies,
     };
 
-    for (const [name, version] of Object.entries(allDeps)) {
-      const existing = deps.get(name);
-      if (existing) {
-        existing.workspaces.push(workspace.name);
-        // Track version conflicts
-        if (existing.version !== version) {
-          existing.version = `${existing.version}, ${version}`;
-        }
-      } else {
-        deps.set(name, { version, workspaces: [workspace.name] });
+    for (const [name, rawVersion] of Object.entries(allDeps)) {
+      const version = String(rawVersion);
+      let entry = deps.get(name);
+      if (!entry) {
+        entry = { version: "", versions: [], workspaces: [], hasConflict: false };
+        deps.set(name, entry);
       }
+      if (!entry.workspaces.includes(workspace.name)) entry.workspaces.push(workspace.name);
+      if (!entry.versions.includes(version)) entry.versions.push(version);
+      entry.version = entry.versions.join(", ");
+      entry.hasConflict = entry.versions.filter((v) => !v.startsWith("workspace:")).length > 1;
     }
   }
 
@@ -235,5 +387,6 @@ export function formatMonorepoSummary(monorepo: MonorepoInfo): string {
     return "Single package (not a monorepo)";
   }
 
-  return `${monorepo.type} with ${monorepo.workspaces.length} packages`;
+  const n = monorepo.workspaces.length;
+  return `${monorepo.type} with ${n} package${n === 1 ? "" : "s"}`;
 }

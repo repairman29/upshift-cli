@@ -3,6 +3,7 @@ import chalk from "chalk";
 import ora from "ora";
 import * as fs from "fs";
 import * as path from "path";
+import { writeJsonError } from "../lib/json-output.js";
 
 /** SPDX license identifiers considered permissive */
 const PERMISSIVE = new Set([
@@ -64,6 +65,7 @@ export function licenseCommand(): Command {
 
         if (!fs.existsSync(pkgPath)) {
           spinner.fail("No package.json found");
+          if (options.json) writeJsonError(`No package.json found in ${cwd}`, "NO_PACKAGE_JSON");
           process.exit(1);
         }
 
@@ -142,7 +144,10 @@ export function licenseCommand(): Command {
 
         if (options.output) {
           fs.writeFileSync(options.output, JSON.stringify(report, null, 2), "utf8");
-          console.log(chalk.green(`✔ License report written to ${options.output}`));
+          // In --json mode stdout is reserved for the JSON document.
+          const note = chalk.green(`✔ License report written to ${options.output}`);
+          if (options.json) console.error(note);
+          else console.log(note);
         }
 
         if (options.json) {
@@ -189,7 +194,8 @@ export function licenseCommand(): Command {
         console.log("");
       } catch (err) {
         spinner.fail("License scan failed");
-        console.error(err instanceof Error ? err.message : String(err));
+        if (options.json) writeJsonError(err, "LICENSE_SCAN_FAILED");
+        else console.error(err instanceof Error ? err.message : String(err));
         process.exit(1);
       }
     });

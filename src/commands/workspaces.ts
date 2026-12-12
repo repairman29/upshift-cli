@@ -1,9 +1,16 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { isMajorBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
-import { detectMonorepo, getAllDependencies, formatMonorepoSummary } from "../lib/monorepo.js";
-import { getOutdatedPackages, detectPackageManager } from "../lib/package-manager.js";
+import {
+  detectMonorepo,
+  findWorkspaceRoot,
+  getAllDependencies,
+  formatMonorepoSummary,
+  type MonorepoInfo,
+} from "../lib/monorepo.js";
+import { getOutdatedPackages, detectPackageManager, type OutdatedPackage } from "../lib/package-manager.js";
+import { computeHealthScore, gradeFor, summarizeVulnerabilityCounts, type HealthScore } from "../lib/health-score.js";
+import { writeJson, writeJsonError } from "../lib/json-output.js";
 
 export function workspacesCommand(): Command {
   return new Command("workspaces")
@@ -15,24 +22,88 @@ export function workspacesCommand(): Command {
     .action(async (options) => {
       try {
         if (options.score) {
-          await runWorkspacesScore(options.cwd);
+          await runWorkspacesScore(options.cwd, Boolean(options.json));
           return;
         }
-        await runWorkspacesScan(options.cwd, options.json);
+        await runWorkspacesScan(options.cwd, Boolean(options.json));
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error";
-        console.error(`Error: ${message}`);
+        if (options.json) {
+          writeJsonError(error);
+        } else {
+          const message = error instanceof Error ? error.message : "Unknown error";
+          console.error(`Error: ${message}`);
+        }
         process.exit(1);
       }
     });
 }
 
-async function runWorkspacesScan(cwd: string, json: boolean): Promise<void> {
-  const spinner = ora("Detecting monorepo structure...").start();
+/** Resolve the monorepo for cwd, walking up when cwd is a workspace package inside a monorepo. */
+export function resolveMonorepo(cwd: string): MonorepoInfo {
+  const direct = detectMonorepo(cwd);
+  if (direct.type !== "none") return direct;
+  return findWorkspaceRoot(cwd) ?? direct;
+}
 
-  const monorepo = detectMonorepo(cwd);
+export type WorkspacesReport = {
+  monorepo: {
+    type: MonorepoInfo["type"];
+    root: string;
+    workspaceCount: number;
+    invalidWorkspaces: Array<{ path: string; reason: string }>;
+  };
+  workspaces: Array<{ name: string; path: string; dependencyCount: number }>;
+  outdated: OutdatedPackage[];
+  sharedDependencies: Array<{
+    name: string;
+    version: string;
+    versions: string[];
+    usedIn: string[];
+    hasConflict: boolean;
+  }>;
+};
+
+/** Build the `workspaces --json` document. The shape is identical for monorepos and single packages. */
+export function buildWorkspacesReport(monorepo: MonorepoInfo, outdated: OutdatedPackage[]): WorkspacesReport {
+  const allDeps = getAllDependencies(monorepo);
+  return {
+    monorepo: {
+      type: monorepo.type,
+      root: monorepo.root,
+      workspaceCount: monorepo.workspaces.length,
+      invalidWorkspaces: monorepo.invalidWorkspaces ?? [],
+    },
+    workspaces: monorepo.workspaces.map((ws) => ({
+      name: ws.name,
+      path: ws.path,
+      dependencyCount: Object.keys({
+        ...ws.packageJson.dependencies,
+        ...ws.packageJson.devDependencies,
+      }).length,
+    })),
+    outdated,
+    sharedDependencies: Array.from(allDeps.entries())
+      .filter(([, info]) => info.workspaces.length > 1)
+      .map(([name, info]) => ({
+        name,
+        version: info.version,
+        versions: info.versions,
+        usedIn: info.workspaces,
+        hasConflict: info.hasConflict,
+      })),
+  };
+}
+
+export async function runWorkspacesScan(cwd: string, json: boolean): Promise<void> {
+  const spinner = ora({ text: "Detecting monorepo structure...", isSilent: json }).start();
+
+  const monorepo = resolveMonorepo(cwd);
 
   if (monorepo.type === "none") {
+    if (json) {
+      writeJson(buildWorkspacesReport(monorepo, []));
+      return;
+    }
     spinner.info("Not a monorepo - use `upshift scan` for single packages");
     return;
   }
@@ -43,12 +114,12 @@ async function runWorkspacesScan(cwd: string, json: boolean): Promise<void> {
   const allDeps = getAllDependencies(monorepo);
 
   // Scan for outdated at root level
-  const pm = detectPackageManager(cwd);
-  const outdatedSpinner = ora("Scanning for outdated dependencies...").start();
+  const outdatedSpinner = ora({ text: "Scanning for outdated dependencies...", isSilent: json }).start();
 
-  let outdated: Awaited<ReturnType<typeof getOutdatedPackages>> = [];
+  let outdated: OutdatedPackage[] = [];
   try {
-    outdated = await getOutdatedPackages(cwd, pm);
+    const pm = detectPackageManager(monorepo.root);
+    outdated = await getOutdatedPackages(monorepo.root, pm);
   } catch {
     // May fail if no root dependencies
   }
@@ -56,30 +127,7 @@ async function runWorkspacesScan(cwd: string, json: boolean): Promise<void> {
   outdatedSpinner.succeed(`Found ${outdated.length} outdated packages`);
 
   if (json) {
-    const result = {
-      monorepo: {
-        type: monorepo.type,
-        root: monorepo.root,
-        workspaceCount: monorepo.workspaces.length,
-      },
-      workspaces: monorepo.workspaces.map((ws) => ({
-        name: ws.name,
-        path: ws.path,
-        dependencyCount: Object.keys({
-          ...ws.packageJson.dependencies,
-          ...ws.packageJson.devDependencies,
-        }).length,
-      })),
-      outdated,
-      sharedDependencies: Array.from(allDeps.entries())
-        .filter(([, info]) => info.workspaces.length > 1)
-        .map(([name, info]) => ({
-          name,
-          version: info.version,
-          usedIn: info.workspaces,
-        })),
-    };
-    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    writeJson(buildWorkspacesReport(monorepo, outdated));
     return;
   }
 
@@ -97,10 +145,12 @@ async function runWorkspacesScan(cwd: string, json: boolean): Promise<void> {
     console.log(chalk.gray(`    ${depCount} dependencies`));
   }
 
-  // Find shared dependencies with version conflicts
-  const sharedDeps = Array.from(allDeps.entries()).filter(([, info]) => info.workspaces.length > 1);
+  for (const bad of monorepo.invalidWorkspaces ?? []) {
+    console.log(chalk.yellow(`  ⚠ Skipped ${bad.path}: ${bad.reason}`));
+  }
 
-  const conflicts = sharedDeps.filter(([, info]) => info.version.includes(","));
+  // Find shared dependencies with version conflicts
+  const conflicts = Array.from(allDeps.entries()).filter(([, info]) => info.workspaces.length > 1 && info.hasConflict);
 
   if (conflicts.length > 0) {
     console.log(chalk.bold.yellow("\n⚠️  Version conflicts:\n"));
@@ -133,69 +183,103 @@ async function runWorkspacesScan(cwd: string, json: boolean): Promise<void> {
   console.log("");
 }
 
-async function runWorkspacesScore(cwd: string): Promise<void> {
-  const { detectMonorepo } = await import("../lib/monorepo.js");
+export type WorkspacesScoreReport = {
+  monorepo: { type: MonorepoInfo["type"]; root: string; workspaceCount: number };
+  workspaces: Array<{
+    name: string;
+    path: string;
+    status: "scored" | "skipped" | "error";
+    score: HealthScore | null;
+    error: string | null;
+  }>;
+  average: { score: number; grade: HealthScore["grade"]; scoredCount: number } | null;
+};
+
+export async function runWorkspacesScore(cwd: string, json = false): Promise<void> {
   const { runScanForSuggest } = await import("../lib/scan.js");
 
-  const monorepo = detectMonorepo(cwd);
+  const monorepo = resolveMonorepo(cwd);
+  const report: WorkspacesScoreReport = {
+    monorepo: { type: monorepo.type, root: monorepo.root, workspaceCount: monorepo.workspaces.length },
+    workspaces: [],
+    average: null,
+  };
+
   if (monorepo.type === "none") {
+    if (json) {
+      writeJson(report);
+      return;
+    }
     console.log(chalk.yellow("Not a monorepo — use `upshift radar --score` for single projects."));
     return;
   }
 
-  console.log(chalk.bold(`\n  Health Scores — ${monorepo.workspaces.length} workspaces\n`));
+  if (!json) console.log(chalk.bold(`\n  Health Scores — ${monorepo.workspaces.length} workspaces\n`));
 
   let totalScore = 0;
   let scoredCount = 0;
 
   for (const ws of monorepo.workspaces) {
-    const spinner = ora(`  Scoring ${ws.name}...`).start();
+    const spinner = ora({ text: `  Scoring ${ws.name}...`, isSilent: json }).start();
     try {
       const data = await runScanForSuggest(ws.path);
       if (!data) {
         spinner.warn(`  ${ws.name} — skipped (no package data)`);
+        report.workspaces.push({ name: ws.name, path: ws.path, status: "skipped", score: null, error: null });
         continue;
       }
 
-      // Inline scoring (same logic as radar --score)
-      let score = 100;
-      const vulnCount = (data.vulnerabilities as any)?.totalCount ?? 0;
-      const criticalCount = (data.vulnerabilities as any)?.criticalCount ?? 0;
-      let majorOutdated = 0;
-      for (const pkg of data.outdated) {
-        if (isMajorBump(pkg.current, pkg.latest)) majorOutdated++;
-      }
-      score -= Math.min(40, criticalCount * 15);
-      score -= Math.min(20, (vulnCount - criticalCount) * 5);
-      score -= Math.min(20, majorOutdated * 4);
-      score -= Math.min(10, Math.floor((data.outdated.length - majorOutdated) * 0.5));
-      score = Math.max(0, Math.round(score));
-
-      const grade = score >= 90 ? "A" : score >= 75 ? "B" : score >= 60 ? "C" : score >= 40 ? "D" : "F";
-      const colorFn = score >= 90 ? chalk.green : score >= 75 ? chalk.cyan : score >= 60 ? chalk.yellow : chalk.red;
-      const bar = "█".repeat(Math.round(score / 10)) + "░".repeat(10 - Math.round(score / 10));
+      const result = computeHealthScore(data.outdated, summarizeVulnerabilityCounts(data.vulnerabilities));
+      report.workspaces.push({ name: ws.name, path: ws.path, status: "scored", score: result, error: null });
+      totalScore += result.score;
+      scoredCount++;
 
       spinner.stop();
-      console.log(`  ${colorFn(`${grade} ${score}/100`)}  ${chalk.gray(`[${bar}]`)}  ${ws.name}`);
-      if (data.outdated.length > 0 || vulnCount > 0) {
-        console.log(
-          chalk.gray(`          ${data.outdated.length} outdated · ${vulnCount} vulns · ${majorOutdated} major gaps`)
-        );
+      if (!json) {
+        const colorFn = gradeColor(result.grade);
+        const bar = "█".repeat(Math.round(result.score / 10)) + "░".repeat(10 - Math.round(result.score / 10));
+        console.log(`  ${colorFn(`${result.grade} ${result.score}/100`)}  ${chalk.gray(`[${bar}]`)}  ${ws.name}`);
+        if (result.outdatedCount > 0 || result.vulnCount > 0) {
+          console.log(
+            chalk.gray(
+              `          ${result.outdatedCount} outdated · ${result.vulnCount} vulns · ${result.majorOutdated} major gaps`
+            )
+          );
+        }
       }
-
-      totalScore += score;
-      scoredCount++;
-    } catch {
+    } catch (err) {
       spinner.warn(`  ${ws.name} — error`);
+      report.workspaces.push({
+        name: ws.name,
+        path: ws.path,
+        status: "error",
+        score: null,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
   if (scoredCount > 0) {
     const avg = Math.round(totalScore / scoredCount);
-    const avgGrade = avg >= 90 ? "A" : avg >= 75 ? "B" : avg >= 60 ? "C" : avg >= 40 ? "D" : "F";
-    const colorFn = avg >= 90 ? chalk.green : avg >= 75 ? chalk.cyan : avg >= 60 ? chalk.yellow : chalk.red;
+    report.average = { score: avg, grade: gradeFor(avg), scoredCount };
+  }
+
+  if (json) {
+    writeJson(report);
+    return;
+  }
+
+  if (report.average) {
+    const colorFn = gradeColor(report.average.grade);
     console.log("");
-    console.log(`  ${chalk.bold("Fleet average:")} ${colorFn(`${avgGrade} ${avg}/100`)}`);
+    console.log(`  ${chalk.bold("Fleet average:")} ${colorFn(`${report.average.grade} ${report.average.score}/100`)}`);
   }
   console.log("");
+}
+
+function gradeColor(grade: string): (s: string) => string {
+  if (grade === "A") return chalk.green;
+  if (grade === "B") return chalk.cyan;
+  if (grade === "C") return chalk.yellow;
+  return chalk.red;
 }
