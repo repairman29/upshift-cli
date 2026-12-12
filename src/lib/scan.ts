@@ -281,16 +281,95 @@ function detectPackageManager(cwd: string): "npm" | "yarn" | "pnpm" {
   throw new Error("No package.json or lockfile found. Run in a project directory.");
 }
 
-async function getOutdatedDependencies(packageManager: "npm" | "yarn" | "pnpm", cwd: string): Promise<OutdatedEntry[]> {
+/**
+ * Throw if cwd/package.json exists but is not valid JSON. Some npm versions (10.x) print `{}` and exit 0
+ * for `npm outdated --json` on a malformed package.json, which would otherwise read as "nothing outdated".
+ */
+function assertPackageJsonParses(cwd: string): void {
+  const pkgPath = path.join(cwd, "package.json");
+  if (!existsSync(pkgPath)) return;
+  try {
+    JSON.parse(readFileSync(pkgPath, "utf8"));
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw Object.assign(new Error(`Could not parse ${pkgPath}: ${reason}`), { code: "INVALID_PACKAGE_JSON" });
+  }
+}
+
+/** Most useful error lines from a package manager's stderr (npm `npm ERR!`/`npm error`, pnpm `ERROR`). */
+function summarizeStderr(stderr: string): string {
+  const lines = stderr
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .filter((l) => !/complete log of this run/i.test(l));
+  const errorLines = lines.filter((l) => /^(npm (ERR!|error)|\S*\s*ERR(OR)?\b)/i.test(l));
+  const picked = (errorLines.length ? errorLines : lines)
+    .slice(0, 4)
+    .map((l) => l.replace(/^npm (ERR!|error)\s*/i, ""));
+  return picked.join("; ") || "no error output";
+}
+
+/** npm/pnpm `--json` failures print `{"error": {code, summary, detail}}`. Not to be confused with a package named "error". */
+function jsonErrorMessage(parsed: unknown): string | null {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const err = (parsed as Record<string, unknown>).error;
+  if (!err || typeof err !== "object") return null;
+  const e = err as Record<string, unknown>;
+  if ("latest" in e || "wanted" in e || "current" in e) return null;
+  const parts = [e.code, e.summary ?? e.message, e.detail].filter(
+    (p): p is string => typeof p === "string" && p !== ""
+  );
+  return parts.length ? parts.join(": ") : JSON.stringify(err);
+}
+
+function outdatedFailure(pm: string, cwd: string, reason: string): Error {
+  return Object.assign(new Error(`${pm} outdated failed in ${cwd}: ${reason}`), { code: "OUTDATED_FAILED" });
+}
+
+/** Parse `npm outdated --json` / `pnpm outdated --json` output, throwing on the error shapes those tools emit. */
+function parseOutdatedJson(
+  pm: "npm" | "pnpm",
+  cwd: string,
+  result: { stdout: string; stderr: string; exitCode: number }
+): Record<string, { current: string; wanted: string; latest: string; type?: string; dependencyType?: string }> {
+  const stdout = result.stdout.trim();
+  if (!stdout) {
+    // Both exit 1 *with JSON on stdout* when something is outdated; exit 1 with nothing on stdout is a failure.
+    if (result.exitCode !== 0) throw outdatedFailure(pm, cwd, summarizeStderr(result.stderr));
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    throw outdatedFailure(pm, cwd, `unexpected non-JSON output: ${stdout.slice(0, 200)}`);
+  }
+  const jsonErr = jsonErrorMessage(parsed);
+  if (jsonErr) throw outdatedFailure(pm, cwd, jsonErr);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw outdatedFailure(pm, cwd, `unexpected output: ${stdout.slice(0, 200)}`);
+  }
+  const entries = parsed as Record<
+    string,
+    { current: string; wanted: string; latest: string; type?: string; dependencyType?: string }
+  >;
+  const isNpmError = /npm (ERR!|error)/i.test(result.stderr) || /^\s*\S*\s*ERR(OR)?\b/m.test(result.stderr);
+  if (result.exitCode !== 0 && Object.keys(entries).length === 0 && isNpmError) {
+    throw outdatedFailure(pm, cwd, summarizeStderr(result.stderr));
+  }
+  return entries;
+}
+
+export async function getOutdatedDependencies(
+  packageManager: "npm" | "yarn" | "pnpm",
+  cwd: string
+): Promise<OutdatedEntry[]> {
+  assertPackageJsonParses(cwd);
+
   if (packageManager === "npm") {
     const result = await runCommand("npm", ["outdated", "--json"], cwd, [0, 1]);
-    const stdout = result.stdout.trim();
-    if (!stdout) return [];
-
-    const parsed = JSON.parse(stdout) as Record<
-      string,
-      { current: string; wanted: string; latest: string; type?: string }
-    >;
+    const parsed = parseOutdatedJson("npm", cwd, result);
 
     return Object.entries(parsed).map(([name, info]) => ({
       name,
@@ -305,16 +384,28 @@ async function getOutdatedDependencies(packageManager: "npm" | "yarn" | "pnpm", 
     // yarn outdated --json outputs NDJSON with type: "table"
     const result = await runCommand("yarn", ["outdated", "--json"], cwd, [0, 1]);
     const stdout = result.stdout.trim();
-    if (!stdout) return [];
+    if (!stdout) {
+      if (result.exitCode !== 0) throw outdatedFailure("yarn", cwd, summarizeStderr(result.stderr));
+      return [];
+    }
 
     const entries: OutdatedEntry[] = [];
+    const errors: string[] = [];
+    let sawTable = false;
     for (const line of stdout.split("\n")) {
       try {
         const obj = JSON.parse(line) as {
           type?: string;
-          data?: { body?: Array<[string, string, string, string, string, string]> };
+          data?: string | { body?: Array<[string, string, string, string, string, string]> };
         };
-        if (obj.type === "table" && obj.data?.body) {
+        if (obj.type === "error") {
+          // e.g. {"type":"error","data":"SyntaxError: .../package.json: Expected property name ...\n    at ..."}
+          const msg = typeof obj.data === "string" ? obj.data.split("\n")[0] : JSON.stringify(obj.data);
+          errors.push(msg);
+          continue;
+        }
+        if (obj.type === "table" && typeof obj.data === "object" && obj.data?.body) {
+          sawTable = true;
           for (const row of obj.data.body) {
             // [name, current, wanted, latest, type, url]
             entries.push({
@@ -330,19 +421,16 @@ async function getOutdatedDependencies(packageManager: "npm" | "yarn" | "pnpm", 
         // skip malformed lines
       }
     }
+    if (!sawTable && errors.length) throw outdatedFailure("yarn", cwd, errors.join("; "));
+    // yarn exits 1 only when it printed an outdated table; exit 1 without one is a failure.
+    if (!sawTable && result.exitCode !== 0) throw outdatedFailure("yarn", cwd, summarizeStderr(result.stderr));
     return entries;
   }
 
   if (packageManager === "pnpm") {
-    // pnpm outdated --json returns array
+    // pnpm outdated --json returns an object keyed by package name
     const result = await runCommand("pnpm", ["outdated", "--json"], cwd, [0, 1]);
-    const stdout = result.stdout.trim();
-    if (!stdout) return [];
-
-    const parsed = JSON.parse(stdout) as Record<
-      string,
-      { current: string; wanted: string; latest: string; dependencyType?: string }
-    >;
+    const parsed = parseOutdatedJson("pnpm", cwd, result);
 
     return Object.entries(parsed).map(([name, info]) => ({
       name,
