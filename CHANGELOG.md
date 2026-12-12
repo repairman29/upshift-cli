@@ -2,6 +2,19 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
+## 0.5.9 (2026-12-12)
+
+### Added
+
+- **Native `--exclude` flag & `.upshiftrc.json` `exclude`/`ignore` patterns.** Added repeatable/comma-separated `--exclude <pattern>` (exact names or globs like `@typescript-eslint/*`) on `upgrade --all/--all-minor/--all-patch`, `plan`, and `scan`, and wired `.upshiftrc.json` top-level `exclude`/`ignore` (plus `scan.exclude`) so CI workflows no longer need post-upgrade restore hacks. Excluded packages are skipped before backup/install and recorded in `--report` JSON. (#59, #60)
+- **Bun & workspace-aware package manager support.** Unified package-manager detection across all commands (`resolvePackageManager`) with Bun support (`bun.lock`/`bun.lockb`, `bun add`/`bun install`/`bun run test`, `bun outdated` parsing, `bun-workspaces`), `packageManager` field precedence, and workspace-root lockfile detection, backup, and rollback. (#57)
+
+### Fixes
+
+- **Fresh-clone lockfile version resolution.** When `node_modules` is absent (e.g. fresh CI clones), `scan`, `debt`, `plan`, `suggest`, `notify`, `badge`, and batch upgrades now resolve `current` versions from lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`) with `package.json` range fallback and `currentSource` annotations—eliminating `undefined` versions, phantom debt, and misclassified major upgrades. (#58, #60)
+- **Skipped-major warnings & migration guide links.** `upshift upgrade <pkg>` without `--to` now warns when `latest` skips one or more major versions and suggests the newest stable version in the next major; replaced the dead dry-run tip link with `upshift migrate <pkg> --list` and the migration guides URL, and updated migration/demo docs for 0.5.8 and unmetered BYOK. (#56)
+- **Strict `--json` contract & actionable BYOK errors.** `fix --json` and `audit --json` now always emit structured JSON errors with non-zero exit codes, hosted-credit notices go to stderr, and `formatAIProviderError` accurately distinguishes quota exhaustion (including HTTP 429 `insufficient_quota`) from rate limits while naming missing env vars, models, and unreachable local endpoints. (#57)
+
 ## 0.5.8 (2026-12-12)
 
 ### Added
