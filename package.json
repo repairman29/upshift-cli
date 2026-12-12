@@ -1,6 +1,6 @@
 {
   "name": "upshift-cli",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "AI-powered dependency upgrades with explanations and safe rollbacks.",
   "type": "module",
   "bin": {
