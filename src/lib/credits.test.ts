@@ -22,20 +22,43 @@ function cleanCreditsFile() {
   }
 }
 
+const AI_AND_CREDIT_ENV_VARS = [
+  "UPSHIFT_CREDITS_ENDPOINT",
+  "UPSHIFT_API_TOKEN",
+  "UPSHIFT_ORG",
+  "UPSHIFT_CREDITS",
+  "UPSHIFT_AI_URL",
+  "UPSHIFT_SKIP_CREDITS_FOR_LOCAL_LLM",
+  "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
+  "OPENAI_MODEL",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_MODEL",
+  "GEMINI_API_KEY",
+  "GEMINI_BASE_URL",
+  "GEMINI_MODEL",
+  "OLLAMA_HOST",
+  "OLLAMA_MODEL",
+] as const;
+
+function clearEnv() {
+  for (const key of AI_AND_CREDIT_ENV_VARS) {
+    delete process.env[key];
+  }
+}
+
 describe("credits module (local file)", () => {
   beforeEach(() => {
     // Remove cached module state between tests
     vi.resetModules();
     cleanCreditsFile();
-    // Remove env vars that route to remote
-    delete process.env.UPSHIFT_CREDITS_ENDPOINT;
-    delete process.env.UPSHIFT_API_TOKEN;
-    delete process.env.UPSHIFT_ORG;
-    delete process.env.UPSHIFT_CREDITS;
+    clearEnv();
   });
 
   afterEach(() => {
     cleanCreditsFile();
+    clearEnv();
   });
 
   it("starts with 10 free credits", async () => {
@@ -101,13 +124,12 @@ describe("credits module (org remote path)", () => {
   beforeEach(() => {
     vi.resetModules();
     cleanCreditsFile();
+    clearEnv();
   });
 
   afterEach(() => {
     cleanCreditsFile();
-    delete process.env.UPSHIFT_CREDITS_ENDPOINT;
-    delete process.env.UPSHIFT_API_TOKEN;
-    delete process.env.UPSHIFT_ORG;
+    clearEnv();
     vi.restoreAllMocks();
   });
 
@@ -153,4 +175,53 @@ describe("credits module (org remote path)", () => {
     // Should have tried org endpoint first, then per-user endpoint
     expect(callCount).toBe(2);
   });
+});
+
+describe("credits module (Option U2: free & unmetered BYOK / local models)", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    cleanCreditsFile();
+    clearEnv();
+  });
+
+  afterEach(() => {
+    cleanCreditsFile();
+    clearEnv();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["OpenAI BYOK", { OPENAI_API_KEY: "sk-test-byok-key" }],
+    ["Anthropic BYOK", { ANTHROPIC_API_KEY: "sk-ant-test-byok-key" }],
+    ["Gemini BYOK", { GEMINI_API_KEY: "AIza-test-byok-key" }],
+    ["Local OPENAI_BASE_URL (Ollama/LM Studio)", { OPENAI_BASE_URL: "http://127.0.0.1:11434/v1" }],
+    ["Local OLLAMA_HOST", { OLLAMA_HOST: "http://127.0.0.1:11434" }],
+  ])(
+    "%s runs >10 calls with 0 credit deductions, never hits paywall, and makes 0 billing calls",
+    async (_label, env) => {
+      Object.assign(process.env, env);
+      // Even if hosted billing env vars are also present, BYOK/local stays free & unmetered.
+      process.env.UPSHIFT_CREDITS_ENDPOINT = "http://localhost:9999";
+      process.env.UPSHIFT_API_TOKEN = "test-token";
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+        throw new Error(`unexpected exit ${code}`);
+      }) as never);
+
+      const { getCreditBalance, resetCredits, consumeCredit } = await import("./credits.js");
+      // Start with 0 balance to prove paywall is never triggered for BYOK/local.
+      resetCredits(0);
+
+      for (let i = 0; i < 15; i++) {
+        await consumeCredit("explain", 1);
+        await consumeCredit("fix", 3);
+        await consumeCredit("audit", 2);
+      }
+
+      expect(getCreditBalance()).toBe(0);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalled();
+    }
+  );
 });

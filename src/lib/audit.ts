@@ -4,6 +4,7 @@ import { existsSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
 import { consumeCredit } from "./credits.js";
+import { type AIProviderConfig, completeAI, formatMissingAIMessage, resolveAIProvider } from "./ai.js";
 
 export type AuditOptions = {
   cwd: string;
@@ -37,10 +38,6 @@ export type AuditResult = {
 };
 
 export async function runAudit(options: AuditOptions): Promise<void> {
-  if (options.ai) {
-    await consumeCredit("audit", 2);
-  }
-
   const spinner = ora("Running security audit...").start();
 
   try {
@@ -64,11 +61,24 @@ export async function runAudit(options: AuditOptions): Promise<void> {
 
     spinner.succeed(`Found ${auditData.vulnerabilities.length} vulnerabilities`);
 
-    // Get AI remediation if requested
+    // Get AI remediation if requested (only check/meter AFTER audit finds vulnerabilities)
     if (options.ai) {
-      const aiSpinner = ora("Generating AI remediation plan...").start();
-      auditData.aiRemediation = await getAIRemediation(auditData);
-      aiSpinner.succeed("AI analysis complete");
+      const provider = resolveAIProvider();
+      if (!provider) {
+        auditData.aiRemediation = formatMissingAIMessage("remediation");
+      } else {
+        if (provider.metered) {
+          await consumeCredit("audit", 2);
+        }
+        const aiSpinner = ora("Generating AI remediation plan...").start();
+        try {
+          auditData.aiRemediation = await getAIRemediation(auditData, provider);
+          aiSpinner.succeed("AI analysis complete");
+        } catch (err) {
+          aiSpinner.fail("AI analysis failed");
+          throw err;
+        }
+      }
     }
 
     // JSON output
@@ -204,21 +214,7 @@ function extractUrl(via: Array<string | { url?: string }>): string | undefined {
   return undefined;
 }
 
-async function getAIRemediation(auditData: AuditResult): Promise<string> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  const baseURL = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
-  const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
-
-  if (!apiKey && baseURL.includes("openai.com")) {
-    return (
-      "AI remediation unavailable (OPENAI_API_KEY not configured).\n" +
-      "Or use a local model: set OPENAI_BASE_URL=http://127.0.0.1:1234/v1 and OPENAI_MODEL=qwen/qwen3-14b"
-    );
-  }
-
-  const { default: OpenAI } = await import("openai");
-  const openai = new OpenAI({ apiKey: apiKey || "dummy", baseURL });
-
+async function getAIRemediation(auditData: AuditResult, provider: AIProviderConfig): Promise<string> {
   const vulnSummary = auditData.vulnerabilities
     .slice(0, 10) // Limit to 10 for token efficiency
     .map(
@@ -250,17 +246,14 @@ Provide:
 3. Any breaking changes to watch for
 4. Alternatives for packages without fixes`;
 
-  const response = await openai.chat.completions.create({
-    model: model,
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userPrompt },
-    ],
-    max_tokens: 1000,
+  const content = await completeAI(provider, {
+    systemPrompt,
+    userPrompt,
+    maxTokens: 1000,
     temperature: 0.3,
   });
 
-  return response.choices[0]?.message?.content ?? "Unable to generate remediation plan.";
+  return content || "Unable to generate remediation plan.";
 }
 
 function renderAuditResults(auditData: AuditResult): void {
@@ -313,7 +306,9 @@ function renderAuditResults(auditData: AuditResult): void {
   process.stdout.write(chalk.bold("\nQuick Actions:\n"));
   process.stdout.write(chalk.cyan("  npm audit fix") + "           - Auto-fix compatible updates\n");
   process.stdout.write(chalk.cyan("  npm audit fix --force") + "   - Fix all (may include breaking changes)\n");
-  process.stdout.write(chalk.cyan("  upshift audit --ai") + "      - Get AI remediation plan (2 credits)\n");
+  process.stdout.write(
+    chalk.cyan("  upshift audit --ai") + "      - Get AI remediation plan (free with your own key/local model)\n"
+  );
 }
 
 async function runAutoFix(cwd: string, auditData: AuditResult): Promise<void> {

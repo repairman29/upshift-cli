@@ -5,6 +5,7 @@ import path from "path";
 import semver from "semver";
 import { runCommand } from "./exec.js";
 import { consumeCredit } from "./credits.js";
+import { completeAI, formatAIProviderError, formatMissingAIMessage, resolveAIProvider } from "./ai.js";
 import { detectEcosystem } from "./ecosystem.js";
 import { fetchWithTimeout } from "./http.js";
 import { findDeclaredPythonVersion } from "./python-manifest.js";
@@ -43,11 +44,6 @@ export async function runExplain(options: ExplainOptions): Promise<void> {
   if (ecosystem === "go") {
     await runExplainGo(options);
     return;
-  }
-
-  // Only consume credits for AI-powered explanations
-  if (options.ai) {
-    await consumeCredit("explain");
   }
 
   const spinner = ora(`Explaining ${options.packageName}...`).start();
@@ -154,7 +150,9 @@ export async function runExplain(options: ExplainOptions): Promise<void> {
       process.stdout.write(chalk.gray("\nTip: run `upshift upgrade <package>` to apply the upgrade.\n"));
     } else {
       process.stdout.write(
-        chalk.gray("\nTip: run `upshift explain <package> --ai` for deep AI analysis (costs 1 credit).\n")
+        chalk.gray(
+          "\nTip: run `upshift explain <package> --ai` for deep AI analysis (free with your own API key or local model).\n"
+        )
       );
     }
   } catch (error) {
@@ -237,10 +235,6 @@ export function findDeclaredGemVersion(cwd: string, gem: string): string | null 
 async function runExplainPython(options: ExplainOptions): Promise<void> {
   const spinner = ora(`Explaining ${options.packageName} (Python)...`).start();
   try {
-    if (options.ai) {
-      await consumeCredit("explain");
-    }
-
     let currentVersion = options.fromVersion ?? null;
     if (!currentVersion) {
       try {
@@ -337,9 +331,6 @@ async function runExplainPython(options: ExplainOptions): Promise<void> {
 async function runExplainRuby(options: ExplainOptions): Promise<void> {
   const spinner = ora(`Explaining ${options.packageName} (Ruby)...`).start();
   try {
-    if (options.ai) {
-      await consumeCredit("explain");
-    }
     let currentVersion = options.fromVersion ?? null;
     if (!currentVersion) {
       try {
@@ -459,9 +450,6 @@ async function runExplainRuby(options: ExplainOptions): Promise<void> {
 async function runExplainGo(options: ExplainOptions): Promise<void> {
   const spinner = ora(`Explaining ${options.packageName} (Go)...`).start();
   try {
-    if (options.ai) {
-      await consumeCredit("explain");
-    }
     let currentVersion = options.fromVersion ?? null;
     let targetVersion = options.toVersion ?? null;
     if (!currentVersion || !targetVersion) {
@@ -759,16 +747,14 @@ async function getAIAnalysisEcosystem(
   toVersion: string,
   changelog: string | null
 ): Promise<string> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  const baseURL = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
-  const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+  const provider = resolveAIProvider();
+  if (!provider) {
+    return chalk.yellow(formatMissingAIMessage("analysis"));
+  }
 
-  if (!apiKey && baseURL.includes("openai.com")) {
-    return (
-      chalk.yellow("AI analysis unavailable (OPENAI_API_KEY not configured).\n") +
-      "Set OPENAI_API_KEY environment variable to enable AI-powered explanations.\n" +
-      "Or use a local model: set OPENAI_BASE_URL=http://127.0.0.1:1234/v1 and OPENAI_MODEL=qwen/qwen3-14b"
-    );
+  // Only Upshift's optional Hosted AI backend is metered; BYOK & local models are free & unmetered.
+  if (provider.metered) {
+    await consumeCredit("explain", 1);
   }
 
   const labels: Record<string, string> = {
@@ -787,9 +773,6 @@ async function getAIAnalysisEcosystem(
   const upgradeCmd = upgradeCmds[ecosystem];
 
   try {
-    const { default: OpenAI } = await import("openai");
-    const openai = new OpenAI({ apiKey: apiKey || "dummy", baseURL });
-
     const systemPrompt = `You are a senior software engineer helping developers upgrade ${label} dependencies safely.
 Your task is to analyze a package upgrade and provide actionable guidance.
 Be concise but thorough. Focus on:
@@ -813,32 +796,18 @@ Provide:
 
 Upgrade command: ${upgradeCmd}`;
 
-    const response = await openai.chat.completions.create({
-      model: model,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-      max_tokens: 1000,
+    const content = await completeAI(provider, {
+      systemPrompt,
+      userPrompt,
+      maxTokens: 1000,
       temperature: 0.3,
     });
-
-    const content = response.choices[0]?.message?.content;
     if (!content) {
       return chalk.yellow("AI returned empty response. Try again.");
     }
     return content;
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown error";
-    if (message.includes("401") || message.includes("invalid_api_key")) {
-      return chalk.red("Invalid OpenAI API key. Check OPENAI_API_KEY.");
-    }
-    if (message.includes("429") || message.includes("rate_limit")) {
-      return chalk.yellow("OpenAI rate limit hit. Try again in a moment.");
-    }
-    if (message.includes("insufficient_quota")) {
-      return chalk.red("OpenAI quota exceeded. Add billing at platform.openai.com");
-    }
-    return chalk.yellow(`AI analysis failed: ${message}`);
+    const msg = formatAIProviderError(provider, error);
+    return msg.startsWith("Invalid API key") || msg.includes("quota exceeded") ? chalk.red(msg) : chalk.yellow(msg);
   }
 }

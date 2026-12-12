@@ -5,7 +5,7 @@ import { fetchBillingStatus } from "../lib/api.js";
 export function statusCommand(): Command {
   const command = new Command("status");
   command
-    .description("Show subscription tier and credit balance (remote or local)")
+    .description("Show optional Hosted AI subscription tier and credit balance (remote or local)")
     .option("--json", "Output as JSON")
     .option("--endpoint <url>", "Billing endpoint URL")
     .option("--token <token>", "Billing token")

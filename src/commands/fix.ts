@@ -4,7 +4,9 @@ import { validateOrExit, packageNameSchema, versionSchema } from "../lib/validat
 
 export function fixCommand(): Command {
   return new Command("fix")
-    .description("AI-powered code fixes for breaking changes (costs 3 credits)")
+    .description(
+      "AI-powered code fixes for breaking changes (free with your own key/local model; 3 credits on Hosted AI)"
+    )
     .argument("<package>", "Package name to fix code for")
     .option("--from <version>", "Current version (auto-detected from package.json)")
     .option("--to <version>", "Target version (defaults to latest)")

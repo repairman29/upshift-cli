@@ -139,7 +139,7 @@ Run `upshift <command> --help` for every flag. This list is checked against the 
 |---|---|
 | `upshift scan` | Scan dependencies for updates and vulnerabilities |
 | `upshift explain <package>` | Explain breaking changes for a dependency |
-| `upshift fix <package>` | AI-powered code fixes for breaking changes (3 credits) |
+| `upshift fix <package>` | AI-powered code fixes for breaking changes (free with BYOK / local model) |
 | `upshift upgrade [package]` | Upgrade one package or a batch, with tests + auto-rollback |
 | `upshift rollback` | Restore a previous state after an upgrade |
 | `upshift audit` | Security audit, optional AI remediation (`--ai`) and `--fix` |
@@ -161,10 +161,10 @@ Run `upshift <command> --help` for every flag. This list is checked against the 
 | `upshift notify` | Send scan results to Slack, Discord, or a webhook |
 | `upshift init` | Create a `.upshiftrc.json` config file |
 | `upshift doctor` | Diagnose your environment (Node version, config, API) |
-| `upshift credits` | Show or manage AI credits |
-| `upshift buy-credits` | Buy credit packs |
-| `upshift subscribe` | Start a Pro or Team subscription |
-| `upshift status` | Show subscription tier and credit balance |
+| `upshift credits` | Show or manage optional Hosted AI credits |
+| `upshift buy-credits` | Buy optional Hosted AI credit packs |
+| `upshift subscribe` | Start a Pro or Team subscription (optional Hosted AI) |
+| `upshift status` | Show optional Hosted AI subscription tier and credit balance |
 
 ## Human-in-the-loop (oversight)
 
@@ -200,12 +200,14 @@ upshift pr-description --from-report upshift-report.json --output pr-body.md
 
 ## AI configuration
 
-`upshift explain --ai`, `upshift fix`, and `upshift audit --ai` call an OpenAI-compatible API.
+`upshift explain --ai`, `upshift fix`, and `upshift audit --ai` are **free and unmetered** with your own API key or a local model — no Upshift account, no credit deductions, and no call limits.
 
-- Set `OPENAI_API_KEY` to use the hosted OpenAI API.
-- **Local model:** point `OPENAI_BASE_URL` at any OpenAI-compatible server (LM Studio, Ollama, etc.), e.g. `OPENAI_BASE_URL=http://127.0.0.1:1234/v1` and `OPENAI_MODEL=qwen/qwen3-14b`.
+- **OpenAI (BYOK):** set `OPENAI_API_KEY` (optional: `OPENAI_MODEL`, defaults to `gpt-4o-mini`).
+- **Anthropic (BYOK):** set `ANTHROPIC_API_KEY` (optional: `ANTHROPIC_MODEL`, defaults to `claude-sonnet-4-5`).
+- **Gemini (BYOK):** set `GEMINI_API_KEY` (optional: `GEMINI_MODEL`, defaults to `gemini-2.5-flash`).
+- **Local model (Ollama, LM Studio, vLLM, etc.):** point `OPENAI_BASE_URL` at any OpenAI-compatible server (e.g. `OPENAI_BASE_URL=http://127.0.0.1:11434/v1` and `OPENAI_MODEL=qwen2.5-coder`), or set `OLLAMA_HOST=http://127.0.0.1:11434` (optional: `OLLAMA_MODEL`).
 
-AI features use a local **credit** bank (10 free credits by default), stored in `~/.upshift/credits.json`. When credits run out, the CLI exits with code 2. To skip credit checks entirely for a local LLM, set `UPSHIFT_SKIP_CREDITS_FOR_LOCAL_LLM=1`. Credit packs and subscription tiers are listed in **[pricing.json](pricing.json)**.
+**Optional Hosted AI:** If you prefer not to manage provider keys, set `UPSHIFT_API_TOKEN` and `UPSHIFT_AI_URL` to use Upshift's hosted AI backend. Hosted AI usage is metered by hosted credits; credit packs and subscription tiers are listed in **[pricing.json](pricing.json)** (when hosted credits run out, the CLI exits with code 2).
 
 ## GitHub Action
 

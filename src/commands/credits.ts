@@ -5,7 +5,7 @@ import { fetchBillingStatus } from "../lib/api.js";
 export function creditsCommand(): Command {
   const command = new Command("credits");
   command
-    .description("Show or manage your Upshift credits")
+    .description("Show or manage optional Hosted AI credits (BYOK & local models are free)")
     .option("--json", "Output as JSON (when showing balance)")
     .option("--add <amount>", "Add credits to the local bank")
     .option("--reset <amount>", "Reset credit balance to a number")
