@@ -16,7 +16,8 @@ statement about what Upshift does comes from `src/lib/*.ts`. Both were checked b
 TypeScript 5.6, with `"test": "next build"` as the test gate. The project had a page that read
 `cookies()` and `headers()`, a dynamic `[slug]` route with `generateMetadata`, a `GET` route handler, and
 `experimental.serverComponentsExternalPackages` in `next.config.js`. The runs used Node 22.23.5 and npm
-10.9.9.
+10.9.9. Upshift behaviour that changed in 0.5.8 is called out where it
+applies (see the [gotchas](./README.md#gotchas-found-in-the-source-read-these-before-your-first-major-upgrade)).
 
 **Verified** means the output was seen on that run. Everything else about Next.js comes from the official
 upgrade guide linked above.
@@ -76,7 +77,7 @@ upshift migrate next --list                          # Verified: only the bundle
 upshift upgrade next --to 15.5.29 --dry-run
 ```
 
-Optional: `upshift explain next --ai --from 14.2.35 --to 15.5.29` costs 1 credit.
+Optional: `upshift explain next --ai --from 14.2.35 --to 15.5.29` is free and unmetered with your own API key (OpenAI, Anthropic, Gemini) or a local model; it costs 1 credit only on the optional Hosted AI.
 
 Things the pre-flight output won't tell you:
 
@@ -84,14 +85,13 @@ Things the pre-flight output won't tell you:
   `typescript → 7.0.2` and `@types/node → 26.x`. Use it for the order (next, then react, then react-dom),
   not for target versions.
 - **Don't run `upshift migrate next` without `--template`.** Auto-detect picks the first template for
-  `next`, which is the bundled **13 → 14** template. **Verified:** its dry run prints
-  `upshift upgrade next --to ^14.0.0`. That isn't what you want, and the `--to` validator rejects `^`
-  anyway.
+  `next`, which is the bundled **13 → 14** template. Its dry run prints `upshift upgrade next --to
+  14.2.35` (v0.5.7 printed `--to ^14.0.0`, which the validator rejects). Either way it isn't what you
+  want here: there is no bundled 14 → 15 template.
 - **`--to backport` is rejected.** Only exact versions and `latest`, `next`, `beta`, `alpha`, `rc` and
   `canary` pass `versionSchema` in `src/lib/validate.ts`. **Verified:** `Invalid version`. Use
   `--to 15.5.29`.
-- `upgrade --dry-run` writes a backup snapshot of the current state, because `createBackup()` runs before
-  the dry-run check. Check `upshift rollback --list` before relying on "the latest backup".
+- `upgrade --dry-run` writes nothing since 0.5.8 (v0.5.7 also saved a backup snapshot).
 
 **Verified:** running `upshift upgrade next --to 15.5.29 -y` at this point failed the build gate on
 breaking change 1. Upshift printed `Tests failed after upgrading next.` and `Rolled back to the previous
@@ -168,8 +168,8 @@ Notes on `upshift upgrade`:
 
 - `-y` is required in non-interactive shells. Without it, a major bump with the default `approval.mode:
   prompt` exits with `Major upgrade requires approval`.
-- `--skip-tests` isn't read for npm, yarn or pnpm single-package upgrades, so the bump is always
-  test-gated.
+- Don't pass `--skip-tests`: since 0.5.8 it really does turn off the build gate (and with it the
+  automatic rollback).
 - npm writes a caret range (`"next": "^15.5.29"`) even if you pinned an exact version. Re-pin by hand if
   your repo requires it.
 

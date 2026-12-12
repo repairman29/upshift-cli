@@ -10,7 +10,8 @@ Every `upshift` command and flag below comes from the command definitions in `sr
 statement about what Upshift does comes from `src/lib/*.ts`. Both were checked by running the built CLI
 (`node dist/cli.js`, v0.5.7) on a throwaway project that started on `zod@3.22.4`, with Node 22.23.5 and
 npm 10.9.9. Zod's behaviour was compared side by side on `zod@3.25.76`, `zod@3.25.76`'s `zod/v4` subpath,
-and `zod@4.6.7`.
+and `zod@4.6.7`. Upshift behaviour that changed in 0.5.8 is called out where it
+applies (see the [gotchas](./README.md#gotchas-found-in-the-source-read-these-before-your-first-major-upgrade)).
 
 **Verified** means the output was seen on those runs. Everything else about Zod comes from the official
 changelog linked above.
@@ -91,10 +92,9 @@ upshift migrate zod --list                       # Verified: no bundled template
 upshift upgrade zod --to 4.6.7 --dry-run
 ```
 
-Optional: `upshift explain zod --ai --from 3.25.76 --to 4.6.7` costs 1 credit.
+Optional: `upshift explain zod --ai --from 3.25.76 --to 4.6.7` is free and unmetered with your own API key (OpenAI, Anthropic, Gemini) or a local model; it costs 1 credit only on the optional Hosted AI.
 
-- `upgrade --dry-run` also writes a backup snapshot of the current state (`createBackup()` runs before
-  the dry-run check). Check `upshift rollback --list` before relying on "the latest backup".
+- `upgrade --dry-run` writes nothing since 0.5.8 (v0.5.7 also saved a backup snapshot).
 - `--to` only accepts exact versions or `latest`, `next`, `beta`, `alpha`, `rc` and `canary`. `^4.0.0`
   is rejected. Watch out for `--to next`: on zod, `next` is a **3.25 beta**, not 4.x.
 
@@ -187,8 +187,8 @@ git commit -am "feat: zod 4.6.7"
 **Verified:** `Tests passed.` and `Upgrade complete`, with `package.json` on `"zod": "^4.6.7"`. npm
 writes a caret range even if you pinned an exact version, so re-pin by hand if your repo requires that.
 `-y` is required in non-interactive shells. Without it, a major bump exits with `Major upgrade requires
-approval`. `--skip-tests` is not read for npm, yarn or pnpm single-package upgrades, so this bump is
-always test-gated.
+approval`. Don't pass `--skip-tests` here: since 0.5.8 it really does turn off the test gate
+(and with it the automatic rollback).
 
 ## Step 5 (optional): point imports back at `zod`
 

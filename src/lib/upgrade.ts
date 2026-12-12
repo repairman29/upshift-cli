@@ -93,6 +93,23 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
     targetVersion = target === "latest" ? await getLatestVersion(options.packageName, options.cwd) : target;
     const isMajor = currentVersion && targetVersion && isMajorBump(currentVersion, targetVersion);
 
+    // Without --to the target is `latest`, which can skip whole majors (eslint 8 → 10 skips 9).
+    // Keep the target, but say so and give the exact command for the next major.
+    const skipped =
+      !options.toVersion && currentVersion && targetVersion ? skippedMajors(currentVersion, targetVersion) : [];
+    if (skipped.length > 0) {
+      const nextMajor = await getNewestInMajor(options.packageName, skipped[0], options.cwd);
+      spinner.stop();
+      process.stdout.write(
+        chalk.yellow(
+          formatSkippedMajorsWarning(options.packageName, currentVersion!, targetVersion!, skipped, nextMajor).join(
+            "\n"
+          ) + "\n"
+        )
+      );
+      spinner.start(`Upgrading ${options.packageName}...`);
+    }
+
     // Upgrade policy: block upgrades above configured risk level
     const blockRisk = config.upgradePolicy?.blockRisk;
     if (!options.dryRun && blockRisk && blockRisk.length > 0 && targetVersion) {
@@ -125,7 +142,12 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       } else if (approvalMode === "prompt") {
         if (process.stdin.isTTY) {
           spinner.stop();
-          const approved = await promptApproval(options.packageName, currentVersion ?? "?", targetVersion ?? "?");
+          const approved = await promptApproval(
+            options.packageName,
+            currentVersion ?? "?",
+            targetVersion ?? "?",
+            skipped
+          );
           if (!approved) {
             process.stdout.write(chalk.gray("Upgrade skipped.\n"));
             return;
@@ -182,7 +204,11 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
           chalk.gray(
             "Tip: Major upgrade. Run `upshift explain " +
               options.packageName +
-              " --risk` or `--ai` first. See docs/upgrade-what-to-test.md for what to anticipate.\n"
+              " --risk` or `--ai` first, and `upshift migrate " +
+              options.packageName +
+              " --list` for a migration template. Guides: " +
+              MIGRATION_GUIDES_URL +
+              "\n"
           )
         );
       }
@@ -454,14 +480,68 @@ function isMajorBump(current: string, target: string): boolean {
   return semver.major(t) > semver.major(c);
 }
 
-async function promptApproval(packageName: string, current: string, target: string): Promise<boolean> {
+/** Framework migration guides (docs/ isn't shipped in the npm package, so link the repo). */
+export const MIGRATION_GUIDES_URL = "https://github.com/repairman29/upshift-cli/tree/main/docs/migrations";
+
+/** Majors strictly between `current` and `target`, e.g. 8.57.1 → 10.17.0 gives [9]. */
+export function skippedMajors(current: string, target: string): number[] {
+  const c = semver.coerce(current);
+  const t = semver.coerce(target);
+  if (!c || !t) return [];
+  const out: number[] = [];
+  for (let m = c.major + 1; m < t.major; m++) out.push(m);
+  return out;
+}
+
+/** Newest non-prerelease version of `packageName` in `major`, from the npm registry; null if unknown. */
+export async function getNewestInMajor(packageName: string, major: number, cwd: string): Promise<string | null> {
+  try {
+    const result = await runCommand("npm", ["view", packageName, "versions", "--json"], cwd, [0]);
+    const parsed: unknown = JSON.parse(result.stdout || "[]");
+    const versions = (Array.isArray(parsed) ? parsed : [parsed]).filter((v): v is string => typeof v === "string");
+    return semver.maxSatisfying(versions, `^${major}.0.0`) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function formatSkippedMajorsWarning(
+  packageName: string,
+  current: string,
+  target: string,
+  skipped: number[],
+  nextMajorVersion: string | null
+): string[] {
+  const majors = skipped.map((m) => `${m}.x`).join(", ");
+  const lines = [
+    `Warning: no --to given, so ${packageName} goes to latest (${target}) and skips ${majors} (current: ${current}).`,
+  ];
+  lines.push(
+    nextMajorVersion
+      ? `  To upgrade one major at a time: upshift upgrade ${packageName} --to ${nextMajorVersion}`
+      : `  To upgrade one major at a time, pass --to with an exact ${skipped[0]}.x version.`
+  );
+  lines.push(`  Check for a migration template first: upshift migrate ${packageName} --list`);
+  return lines;
+}
+
+async function promptApproval(
+  packageName: string,
+  current: string,
+  target: string,
+  skipped: number[] = []
+): Promise<boolean> {
   const readline = await import("readline");
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const skipNote = skipped.length ? `, skipping ${skipped.map((m) => `${m}.x`).join(", ")}` : "";
   return new Promise((resolve) => {
-    rl.question(chalk.yellow(`Upgrade ${packageName} from ${current} to ${target} (major)? [y/N] `), (answer) => {
-      rl.close();
-      resolve(/^y/i.test(answer?.trim() ?? ""));
-    });
+    rl.question(
+      chalk.yellow(`Upgrade ${packageName} from ${current} to ${target} (major${skipNote})? [y/N] `),
+      (answer) => {
+        rl.close();
+        resolve(/^y/i.test(answer?.trim() ?? ""));
+      }
+    );
   });
 }
 

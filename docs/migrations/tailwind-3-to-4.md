@@ -84,10 +84,9 @@ upshift migrate tailwindcss --list            # no bundled Tailwind template
 upshift upgrade tailwindcss --to 4.3.5 --dry-run
 ```
 
-The final `--dry-run` also **saves a backup of the current `package.json` and lockfile** in
-`.upshift/backups/<timestamp>/` (`createBackup()` runs before the dry-run check; README gotcha 3). Because
-`@tailwindcss/upgrade` changes dependencies itself, without going through Upshift, this is the only
-Upshift snapshot of the pre-upgrade dependencies you'll have. Git remains the main rollback.
+Since 0.5.8 the `--dry-run` writes nothing (README gotcha 3; v0.5.7 also saved a backup here).
+`@tailwindcss/upgrade` changes dependencies itself, without going through Upshift, so Upshift has no
+snapshot of the pre-upgrade dependencies. Commit before running it: git is the rollback.
 
 Write down which files still use the removed opacity utilities, because the tool may not fix them (breaking
 change 6):
@@ -192,7 +191,7 @@ If you use `prettier-plugin-tailwindcss`, bump it to a release that supports v4 
 | --- | --- | --- |
 | `upshift upgrade tailwindcss --to 4.3.5` failed tests | Nothing to do: Upshift already rolled back | **Verified.** This always happens when you bump without Step 3. |
 | `@tailwindcss/upgrade` ran, not committed | `git restore --staged --worktree . && npm ci` | It changed CSS, templates, config **and** `package.json`. Git restores all of them, including the deleted `tailwind.config.js`. On the fixture the tool created no new untracked files, so check `git status` before you reach for `git clean`. |
-| Same, but only want the dependencies back | `upshift rollback --list`, then `upshift rollback --yes` | Restores the snapshot from the Step 2 `--dry-run`, if it's still the newest backup (README gotcha 3). Source and CSS are **not** restored (gotcha 1). |
+| Same, but only want the dependencies back | `git restore package.json package-lock.json && npm ci` | Upshift took no backup of this step: `@tailwindcss/upgrade` changed the dependencies, and since 0.5.8 the Step 2 `--dry-run` writes nothing (README gotcha 3). |
 | Committed, then found a visual regression | `git revert <tailwind-4-commit> && npm ci` | Steps 1–2 are separate commits, so the revert is clean. |
 | Need older-browser support | Stay on, or go back to, `tailwindcss@3.4.19` (the `v3-lts` dist-tag) | Breaking change 10 has no workaround in v4. |
 
