@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { runScan } from "../lib/scan.js";
+import { writeJsonError } from "../lib/json-output.js";
 import { validateOrExit, fsPathSchema, webhookUrlSchema } from "../lib/validate.js";
 // Applies NO_COLOR to the shared chalk instance for every command (scan is loaded first by cli.ts).
 import "../lib/color.js";
@@ -38,14 +39,22 @@ export function scanCommand(): Command {
         }
         validateOrExit(webhookUrlSchema, uploadUrl);
       }
-      await runScan({
-        cwd: options.cwd,
-        json: options.json,
-        licenses: options.licenses ?? false,
-        report: options.report,
-        uploadUrl,
-        uploadToken,
-      });
+      try {
+        await runScan({
+          cwd: options.cwd,
+          json: options.json,
+          licenses: options.licenses ?? false,
+          report: options.report,
+          uploadUrl,
+          uploadToken,
+        });
+      } catch (error) {
+        // Report the failure cleanly (no stack trace); --json keeps its one-document-on-stdout contract.
+        if (options.json) writeJsonError(error, "SCAN_FAILED");
+        else console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+        process.exitCode = 1;
+        return;
+      }
       if (options.org) {
         const apiToken = process.env.UPSHIFT_API_TOKEN;
         const apiBase = process.env.UPSHIFT_API_URL || "https://upshiftai.dev";

@@ -292,7 +292,7 @@ function assertPackageJsonParses(cwd: string): void {
     JSON.parse(readFileSync(pkgPath, "utf8"));
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(`Could not parse ${pkgPath}: ${reason}`);
+    throw Object.assign(new Error(`Could not parse ${pkgPath}: ${reason}`), { code: "INVALID_PACKAGE_JSON" });
   }
 }
 
@@ -324,7 +324,7 @@ function jsonErrorMessage(parsed: unknown): string | null {
 }
 
 function outdatedFailure(pm: string, cwd: string, reason: string): Error {
-  return new Error(`${pm} outdated failed in ${cwd}: ${reason}`);
+  return Object.assign(new Error(`${pm} outdated failed in ${cwd}: ${reason}`), { code: "OUTDATED_FAILED" });
 }
 
 /** Parse `npm outdated --json` / `pnpm outdated --json` output, throwing on the error shapes those tools emit. */
