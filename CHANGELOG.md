@@ -13,6 +13,7 @@ All notable changes to `upshift-cli` are listed here. Versions follow [semver](h
 - Batch mode exits 1 when any package fails to install or tests fail, and prints the package manager's reason instead of swallowing it.
 - Upgrades keep the declared range style (exact, `~`, `^`) and keep devDependencies in devDependencies. Before, an exact pin `"2.1.1"` became `"^2.1.3"`. This applies to single-package `upgrade` too.
 - `upgrade <pkg> --all` is rejected instead of ignoring `<pkg>`.
+- Vulnerability totals in notifications (Slack/Discord/webhook), `radar`, `workspaces` and `badge` now come from one shared helper that sums only the severity buckets (`info`…`critical`). npm's `total` key is no longer counted again (before, 1 high + 1 critical showed as 4), and malformed counts are ignored.
 
 ### Added
 
