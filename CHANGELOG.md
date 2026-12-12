@@ -2,6 +2,25 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
+## Unreleased
+
+### Fixes
+
+- **Batch upgrades now land on exact pins.** `upgrade --all-minor`/`--all-patch` used npm's `wanted`, which for `"x": "7.0.0"` is `7.0.0`, so it "upgraded" `7.0.0 → 7.0.0`. The target is now the newest of latest/wanted that the mode allows, and same-version entries are dropped.
+- **Batch upgrades work on a fresh checkout.** Without `node_modules`, npm omits `current` and every package was filtered out as "major". `current` now falls back to `wanted`.
+- `--all-minor` still applies in-range minor/patch updates to packages whose latest is a new major.
+- **No more silent green runs.** Batch mode without a terminal and without `--yes` used to print the prompt and exit 0 with nothing applied. It now fails with a pointer to `--yes`/`--dry-run`.
+- Batch mode exits 1 when any package fails to install or tests fail, and prints the package manager's reason instead of swallowing it.
+- Upgrades keep the declared range style (exact, `~`, `^`) and keep devDependencies in devDependencies. Before, an exact pin `"2.1.1"` became `"^2.1.3"`. This applies to single-package `upgrade` too.
+- `upgrade <pkg> --all` is rejected instead of ignoring `<pkg>`.
+
+### Added
+
+- `upgrade --isolate`: install and test each package on its own and revert only the ones that fail (npm/yarn/pnpm).
+- `upgrade --report <file>`: JSON report of planned/upgraded/failed packages.
+- `pr-description --from-report <file>`: a PR body for what a batch run actually landed and what it held back.
+- `upgrade --help` documents exit codes and an unattended example.
+
 ## 0.5.7 (2026-12-12)
 
 ### Security

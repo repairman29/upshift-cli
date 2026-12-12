@@ -30,6 +30,8 @@ jobs:
         run: npm ci
       - name: Lint
         run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
       - name: Unit tests
         run: npm run test:unit
       - name: Build
@@ -69,3 +71,9 @@ jobs:
           npx upshift --version
           npx upshift doctor | grep -q "v20.17.0 — supported"
           npx upshift migrate react --list | grep -q "react-18-to-19"
+          # Exit codes and arg errors a CI script relies on
+          npx upshift upgrade --help | grep -q -- "--isolate"
+          if npx upshift no-such-command 2>/dev/null; then echo "unknown command exited 0"; exit 1; fi
+          if npx upshift upgrade some-pkg --all 2>/dev/null; then echo "package + --all exited 0"; exit 1; fi
+          npx upshift upgrade --all-minor --dry-run --report report.json
+          node -e 'const r=require("./report.json"); if (r.schemaVersion!==1) process.exit(1)'

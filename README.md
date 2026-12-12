@@ -36,6 +36,8 @@ Upshift **complements** bots you already use; it does not replace org-wide PR au
 npm install -g upshift-cli
 ```
 
+Or try it without installing: `npx upshift-cli scan`
+
 Then run:
 ```bash
 upshift --help
@@ -78,6 +80,8 @@ upshift upgrade react --to 19.0.0
 upshift upgrade react -y              # Skip approval prompt (e.g. CI)
 upshift upgrade --all                 # Batch upgrade all packages
 upshift upgrade --all-minor           # Only minor/patch updates
+upshift upgrade --all-minor --dry-run # Preview the batch plan
+upshift upgrade --all-minor --isolate # Test each package on its own; keep the ones that pass
 
 upshift fix react                     # AI generates code fixes
 upshift fix react --dry-run           # Preview changes without applying
@@ -116,7 +120,22 @@ Self-healing via **LLM-generated code fixes** should be reviewed, not applied bl
 
 - **Single upgrade:** By default, major version upgrades prompt `Upgrade X from A to B (major)? [y/N]` when run interactively. Use `-y` to skip (e.g. CI).
 - **Config:** Create `.upshiftrc.json` with `upshift init`. Set `approval.mode` to `"prompt"` (default), `"none"`, or `"webhook"` (POST proposed upgrade to `approval.webhookUrl`; 200 = approve). Set `approval.requireFor` to `["major"]` (default) or `["all"]`. Set `upgradePolicy: { blockRisk: ["high"] }` to block high-risk upgrades (use `-y` to override). Set `autoConfirm: true` to skip all prompts.
-- **Batch:** `upshift upgrade --all` (or `--all-minor`) already asks for confirmation before applying; use `-y` to skip.
+- **Batch:** `upshift upgrade --all` (or `--all-minor`) asks for confirmation before applying; use `-y` to skip. Without a terminal (CI) and without `-y`, it refuses and exits 1 instead of doing nothing.
+
+## Unattended upgrades (CI / scheduled)
+
+For a weekly job that should land what it safely can:
+
+```bash
+upshift upgrade --all-minor --isolate --yes --report upshift-report.json
+upshift pr-description --from-report upshift-report.json --output pr-body.md
+```
+
+- `--isolate` installs and tests **one package at a time** and reverts only the ones whose install or tests fail, so one breaking upgrade doesn't block the rest. Without it, a test failure rolls back the whole batch. (npm, yarn, pnpm; Python/Ruby/Go batches test once at the end.)
+- Upgrades keep how each dependency is declared: exact pins stay exact, `~` stays `~`, devDependencies stay devDependencies.
+- `--all-minor` upgrades exact pins within their major, and still applies in-range minor/patch updates to packages whose latest is a new major.
+- `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (each with `stage` and `reason`), `tests` and `rolledBack`.
+- **Exit codes:** `0` when every planned upgrade landed (or there was nothing to do); `1` when any upgrade failed, tests failed, or the run was refused. With `--isolate`, a `1` can still leave passing upgrades applied. Commit them and read the report.
 
 ## What it does today
 
