@@ -12,7 +12,7 @@ import path from "path";
 import os from "os";
 
 describe("shipped migration templates", () => {
-  it("loads every shipped migrations/*.json with package, non-empty steps, each step with id+description and either find+replace or package+version", () => {
+  it("loads every shipped migrations/*.json with package, non-empty steps, each step with id+description and find+replace, package+version, astTransform or a manual note", () => {
     const templates = listTemplates();
     expect(templates.length).toBeGreaterThan(0);
 
@@ -36,7 +36,10 @@ describe("shipped migration templates", () => {
 
         const hasFindReplace = step.find !== undefined && step.replace !== undefined;
         const hasPackageVersion = step.package !== undefined && step.version !== undefined;
-        expect(hasFindReplace || hasPackageVersion).toBe(true);
+        const s = step as typeof step & { astTransform?: unknown };
+        const hasAst = s.astTransform !== undefined;
+        const isManual = step.note !== undefined;
+        expect(hasFindReplace || hasPackageVersion || hasAst || isManual).toBe(true);
       }
     }
   });

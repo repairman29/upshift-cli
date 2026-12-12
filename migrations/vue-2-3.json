@@ -10,26 +10,40 @@
       "description": "Replace new Vue() with createApp()",
       "find": "new Vue(",
       "replace": "createApp(",
-      "note": "Import createApp from 'vue'. Mount with .mount('#app')."
+      "note": "Import createApp from 'vue'. Vue 3 apps are mounted with .mount('#app'), plugins are installed with app.use(router), and render functions import h from 'vue'."
+    },
+    {
+      "id": "mount",
+      "description": "Replace .$mount( with .mount( (Vue 3 apps have no $mount)",
+      "find": ".$mount(",
+      "replace": ".mount(",
+      "note": "Vue 3's createApp() returns an app with .mount(), not .$mount()."
     },
     {
       "id": "import-createApp",
       "description": "Add createApp import if not present",
       "find": "import Vue from 'vue'",
       "replace": "import { createApp } from 'vue'",
+      "note": "Use named import for createApp. Other global Vue.* calls (Vue.use, Vue.component, Vue.config) must move to the app instance."
+    },
+    {
+      "id": "import-createApp-dq",
+      "description": "Add createApp import if not present (double quotes)",
+      "find": "import Vue from \"vue\"",
+      "replace": "import { createApp } from \"vue\"",
       "note": "Use named import for createApp."
     },
     {
       "id": "vue-version",
       "description": "Upgrade vue to 3.x",
       "package": "vue",
-      "version": "^3.4.0"
+      "version": "3.5.47"
     },
     {
       "id": "vue-router",
       "description": "Upgrade vue-router to 4.x for Vue 3",
       "package": "vue-router",
-      "version": "^4.0.0"
+      "version": "4.6.5"
     }
   ],
   "links": [

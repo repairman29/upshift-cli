@@ -6,10 +6,10 @@ Templates for major framework/library upgrades. Used by `upshift upgrade` and `u
 
 ## Included
 
-- **react-18-19** - React 18 → 19 (createRoot, hydrateRoot, react-dom) - **primary hero template**
-- **next-13-14** - Next.js 13 → 14 (metadata, next + react-dom versions) - **primary hero template**
-- **vue-2-3** - Vue 2 → 3 (createApp, vue-router 4)
-- **angular-16-17** - Angular 16 → 17 (@angular/core, @angular/cli; run `ng update` for control flow / standalone)
+- **react-18-19** - React 18 → 19 (createRoot/hydrateRoot from `react-dom/client` via AST codemod; react + react-dom) - **primary hero template**
+- **next-13-14** - Next.js 13 → 14 (metadata check, next + react-dom versions) - **primary hero template**
+- **vue-2-3** - Vue 2 → 3 (createApp, `.mount`, vue-router 4)
+- **angular-16-17** - Angular 16 → 17 (`ng update @angular/core@17 @angular/cli@17`; Angular packages can't be bumped one at a time)
 - **typescript-4-5** - TypeScript 4 → 5 (typescript, tslib package bumps)
 - **jest-28-29** - Jest 28 → 29 (jest, jest-environment-jsdom; see upgrade guide for snapshot/API changes)
 - **vite-4-5** - Vite 4 → 5 (vite, @vitejs/plugin-react; Node 18+, ESM config; see official migration guide)
@@ -22,8 +22,14 @@ Templates for major framework/library upgrades. Used by `upshift upgrade` and `u
    - `description`: human-readable
    - `from` / `to`: version range (e.g. `"18.x"`, `"19.x"`)
    - `package`: main package name
-   - `steps`: array of `{ id, description, find?, replace?, package?, version?, note? }`
+   - `steps`: array of `{ id, description, find?, replace?, package?, version?, astTransform?, note? }`. Each step is one of:
+     - **find/replace**: a literal string replacement in JS/TS source files. It can't reorder arguments or add imports.
+     - **astTransform**: a structured codemod (see `src/lib/codemod.ts`), for rewrites such as `ReactDOM.render(el, c)` → `createRoot(c).render(el)` that need argument reordering or a new import. Leave out `find`/`replace` on these steps.
+     - **package + version**: printed as `upshift upgrade <package> --to <version>`. `version` must be an exact version (e.g. `"19.3.1"`) or a dist-tag, because `--to` rejects ranges such as `^19.0.0`. List peer-coupled packages in a working order (e.g. `react` before `react-dom`).
+     - **manual** (only `note`): an instruction the user must follow, such as `ng update`.
+   - `note` (optional, template-level): shown after the steps.
    - `links`: URLs to official upgrade guides
+   - `src/lib/migration-templates.test.ts` checks every shipped template against these rules.
 3. Open a PR; see [CONTRIBUTING.md](../CONTRIBUTING.md#migration-templates).
 
 ## Usage

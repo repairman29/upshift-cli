@@ -7,6 +7,7 @@ import {
   applyTemplate,
   type MigrationTemplate,
 } from "../lib/migrate.js";
+import { applyTemplateAstSteps, packageBumpCommand, stepKind, type TemplateStep } from "../lib/migrate-ast.js";
 
 export function migrateCommand(): Command {
   return new Command("migrate")
@@ -94,15 +95,20 @@ export function migrateCommand(): Command {
       process.stdout.write(chalk.bold(`Applying template: ${template.name}\n`));
       process.stdout.write(chalk.gray(`${template.description}\n\n`));
 
-      const result = applyTemplate({
-        cwd,
-        template,
-        dryRun: options.dryRun ?? false,
-      });
+      const dryRun = options.dryRun ?? false;
+      const result = await applyTemplateAstSteps(applyTemplate({ cwd, template, dryRun }), template, cwd, dryRun);
+
+      const stepsById = new Map((template.steps as TemplateStep[]).map((s) => [s.id, s]));
+      let manualSteps = 0;
 
       // Per-step breakdown
       for (const sr of result.stepResults) {
-        if (sr.skipped) {
+        const step = stepsById.get(sr.stepId);
+        const kind = step ? stepKind(step) : "invalid";
+        if (kind === "manual") {
+          manualSteps++;
+          process.stdout.write(chalk.yellow(`  ☐ ${sr.description} (manual)\n`));
+        } else if (sr.skipped) {
           process.stdout.write(chalk.gray(`  ↓ ${sr.description} — no match found\n`));
         } else if (sr.filesModified.length === 0) {
           // package step
@@ -118,13 +124,27 @@ export function migrateCommand(): Command {
             process.stdout.write(chalk.gray(`      ${f}\n`));
           }
         }
+        // Notes carry required follow-up (e.g. leftover imports, `ng update`); show them unless the step didn't apply.
+        if (step?.note && (kind === "manual" || !sr.skipped)) {
+          process.stdout.write(chalk.gray(`      ${step.note}\n`));
+        }
       }
 
       if (result.packageSteps.length > 0) {
-        process.stdout.write(chalk.cyan("\nPackage bumps (run to complete the upgrade):\n"));
+        process.stdout.write(chalk.cyan("\nPackage bumps (run in this order to complete the upgrade):\n"));
         for (const s of result.packageSteps) {
-          process.stdout.write(`  upshift upgrade ${s.package}${s.version ? ` --to ${s.version}` : ""}\n`);
+          const bump = packageBumpCommand(s.package, s.version);
+          if ("command" in bump) {
+            process.stdout.write(`  ${bump.command}\n`);
+          } else {
+            process.stdout.write(chalk.yellow(`  ${s.package}: ${bump.error}\n`));
+          }
         }
+      }
+
+      const templateNote = (template as MigrationTemplate & { note?: string }).note;
+      if (templateNote) {
+        process.stdout.write(chalk.yellow(`\nNote: ${templateNote}\n`));
       }
 
       if (options.dryRun) {
@@ -137,7 +157,10 @@ export function migrateCommand(): Command {
         process.stdout.write(
           chalk.green(
             `\nApplied ${result.stepsApplied} step(s): ${totalOcc} ${occWord} across ${totalFiles} ${fileWord}.` +
-              (result.stepsSkipped > 0 ? ` ${result.stepsSkipped} step(s) skipped (no match).` : "") +
+              (result.stepsSkipped - manualSteps > 0
+                ? ` ${result.stepsSkipped - manualSteps} step(s) skipped (no match).`
+                : "") +
+              (manualSteps > 0 ? ` ${manualSteps} manual step(s) listed above.` : "") +
               "\n"
           )
         );

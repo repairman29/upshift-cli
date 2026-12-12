@@ -8,8 +8,6 @@
     {
       "id": "createRoot",
       "description": "Replace ReactDOM.render with createRoot (react-dom/client)",
-      "find": "ReactDOM.render(",
-      "replace": "ReactDOM.createRoot(document.getElementById('root')).render(",
       "astTransform": {
         "type": "replace-member-call",
         "description": "Replace ReactDOM.render(element, container) with createRoot(container).render(element)",
@@ -21,13 +19,11 @@
           "from": "react-dom/client"
         }
       },
-      "note": "The new API requires createRoot from 'react-dom/client'. Arguments are reordered."
+      "note": "Rewritten with the AST codemod: ReactDOM.render(el, container) → createRoot(container).render(el), with `import { createRoot } from 'react-dom/client'` added. createRoot is not on the default 'react-dom' export in React 19. Remove the old `react-dom` import if nothing else uses it."
     },
     {
       "id": "hydrateRoot",
       "description": "Replace ReactDOM.hydrate with hydrateRoot (react-dom/client)",
-      "find": "ReactDOM.hydrate(",
-      "replace": "ReactDOM.hydrateRoot(document.getElementById('root'), ",
       "astTransform": {
         "type": "replace-member-call",
         "description": "Replace ReactDOM.hydrate(element, container) with hydrateRoot(container, element)",
@@ -39,13 +35,19 @@
           "from": "react-dom/client"
         }
       },
-      "note": "hydrateRoot is now imported from 'react-dom/client'. Arguments are reordered."
+      "note": "Rewritten with the AST codemod: ReactDOM.hydrate(el, container) → hydrateRoot(container, el), with `import { hydrateRoot } from 'react-dom/client'` added. Remove the old `react-dom` import if nothing else uses it."
+    },
+    {
+      "id": "react",
+      "description": "Upgrade react to 19.x (first: react-dom 19 requires react 19 as a peer)",
+      "package": "react",
+      "version": "19.3.1"
     },
     {
       "id": "react-dom",
       "description": "Upgrade react-dom to match React 19",
       "package": "react-dom",
-      "version": "^19.0.0"
+      "version": "19.3.1"
     }
   ],
   "links": [
