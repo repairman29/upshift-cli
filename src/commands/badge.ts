@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
+import { isMajorBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
 import { runScanForSuggest } from "../lib/scan.js";
 
@@ -65,9 +66,7 @@ function computeBadgeScore(
 
   let majorOutdated = 0;
   for (const pkg of outdated) {
-    const curMajor = parseInt(pkg.current.replace(/[^0-9]/, ""), 10);
-    const latMajor = parseInt(pkg.latest.replace(/[^0-9]/, ""), 10);
-    if (!isNaN(curMajor) && !isNaN(latMajor) && latMajor > curMajor) majorOutdated++;
+    if (isMajorBump(pkg.current, pkg.latest)) majorOutdated++;
   }
 
   score -= Math.min(40, criticalCount * 15);

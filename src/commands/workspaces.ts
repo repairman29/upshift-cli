@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
+import { isMajorBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
 import { detectMonorepo, getAllDependencies, formatMonorepoSummary } from "../lib/monorepo.js";
 import { getOutdatedPackages, detectPackageManager } from "../lib/package-manager.js";
@@ -162,9 +163,7 @@ async function runWorkspacesScore(cwd: string): Promise<void> {
       const criticalCount = (data.vulnerabilities as any)?.criticalCount ?? 0;
       let majorOutdated = 0;
       for (const pkg of data.outdated) {
-        const curMajor = parseInt(pkg.current.replace(/[^0-9]/, ""), 10);
-        const latMajor = parseInt(pkg.latest.replace(/[^0-9]/, ""), 10);
-        if (!isNaN(curMajor) && !isNaN(latMajor) && latMajor > curMajor) majorOutdated++;
+        if (isMajorBump(pkg.current, pkg.latest)) majorOutdated++;
       }
       score -= Math.min(40, criticalCount * 15);
       score -= Math.min(20, (vulnCount - criticalCount) * 5);

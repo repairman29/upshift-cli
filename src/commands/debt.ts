@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
+import { classifyBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
 import { runScanForSuggest } from "../lib/scan.js";
 
@@ -59,15 +60,7 @@ export function debtCommand(): Command {
         const entries: DebtEntry[] = [];
 
         for (const pkg of data.outdated) {
-          const curMajor = parseInt(pkg.current.replace(/[^0-9]/, ""), 10);
-          const latMajor = parseInt(pkg.latest.replace(/[^0-9]/, ""), 10);
-          const curMinor = parseInt(pkg.current.split(".")[1] ?? "0", 10);
-          const latMinor = parseInt(pkg.latest.split(".")[1] ?? "0", 10);
-
-          let bumpType: DebtEntry["bumpType"];
-          if (!isNaN(curMajor) && !isNaN(latMajor) && latMajor > curMajor) bumpType = "major";
-          else if (!isNaN(curMinor) && !isNaN(latMinor) && latMinor > curMinor) bumpType = "minor";
-          else bumpType = "patch";
+          const bumpType: DebtEntry["bumpType"] = classifyBump(pkg.current, pkg.latest) ?? "patch";
 
           const hasCodemod = HAS_CODEMOD.has(pkg.name);
           const effort =
