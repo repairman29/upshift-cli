@@ -2,7 +2,7 @@ import { Command } from "commander";
 import { existsSync, writeFileSync } from "fs";
 import path from "path";
 import chalk from "chalk";
-import { createConfigTemplate } from "../lib/config.js";
+import { CONFIG_FILES, createConfigTemplate } from "../lib/config.js";
 
 export function initCommand(): Command {
   return new Command("init")
@@ -18,10 +18,28 @@ export function initCommand(): Command {
         return;
       }
 
+      // .upshiftrc.json takes precedence over the other config filenames, so creating it next to
+      // an existing .upshiftrc / upshift.config.json would silently disable that file's settings.
+      const shadowed = findShadowedConfigFiles(cwd);
+      if (shadowed.length > 0 && !options.force) {
+        console.log(chalk.yellow(`Config file already exists: ${shadowed.join(", ")}`));
+        console.log(
+          chalk.gray(
+            "Creating .upshiftrc.json would take precedence over it and ignore its settings. Use --force to create anyway."
+          )
+        );
+        return;
+      }
+
       const template = createConfigTemplate();
       writeFileSync(configPath, template, "utf8");
 
       console.log(chalk.green("✔ Created .upshiftrc.json"));
+      if (shadowed.length > 0) {
+        console.warn(
+          chalk.yellow(`Warning: ${shadowed.join(", ")} is now ignored (.upshiftrc.json takes precedence).`)
+        );
+      }
       console.log("");
       console.log(chalk.bold("  Getting started with Upshift:"));
       console.log("");
@@ -54,4 +72,9 @@ export function initCommand(): Command {
       console.log(chalk.gray("  Docs: https://upshiftai.dev/docs"));
       console.log("");
     });
+}
+
+/** Existing lower-precedence config files that a new .upshiftrc.json would shadow. */
+export function findShadowedConfigFiles(cwd: string): string[] {
+  return CONFIG_FILES.filter((f) => f !== ".upshiftrc.json" && existsSync(path.join(cwd, f)));
 }

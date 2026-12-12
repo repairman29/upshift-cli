@@ -29,11 +29,17 @@ export type PlanStep = {
 function getDeclaredOrder(cwd: string): string[] {
   const pkgPath = path.join(cwd, "package.json");
   if (!existsSync(pkgPath)) return [];
-  const raw = readFileSync(pkgPath, "utf8");
-  const pkg = JSON.parse(raw) as {
+  let pkg: {
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
   };
+  try {
+    pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+  } catch {
+    // Ordering is a nicety: fall back to scan order rather than crashing the plan.
+    return [];
+  }
+  if (!pkg || typeof pkg !== "object") return [];
   const order = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
   return order;
 }
@@ -41,7 +47,13 @@ function getDeclaredOrder(cwd: string): string[] {
 export async function runPlan(options: PlanOptions): Promise<void> {
   const mode = options.mode ?? "all";
   const data = await runScanForSuggest(options.cwd);
-  if (!data || data.outdated.length === 0) {
+  if (!data) {
+    // A failed scan must not masquerade as "nothing outdated" (exit 0) — that hides real errors in CI.
+    throw new Error(
+      `Could not scan dependencies in ${options.cwd}. Check that package.json is valid and run \`upshift scan\` for details.`
+    );
+  }
+  if (data.outdated.length === 0) {
     if (options.json) {
       process.stdout.write(JSON.stringify({ steps: [], message: "No outdated packages" }, null, 2) + "\n");
     } else {

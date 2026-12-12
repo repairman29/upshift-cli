@@ -49,7 +49,13 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
   const limit = options.limit ?? 5;
 
   const scanResult = await runScanForSuggest(options.cwd);
-  if (!scanResult || scanResult.outdated.length === 0) {
+  if (!scanResult) {
+    // A failed scan must not masquerade as "you're up to date" (exit 0) — that hides real errors in CI.
+    throw new Error(
+      `Could not scan dependencies in ${options.cwd}. Check that package.json is valid and run \`upshift scan\` for details.`
+    );
+  }
+  if (scanResult.outdated.length === 0) {
     if (options.json) {
       process.stdout.write(JSON.stringify({ suggestions: [], message: "No outdated packages" }, null, 2) + "\n");
     } else {

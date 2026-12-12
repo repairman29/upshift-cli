@@ -245,3 +245,118 @@ describe("createConfigTemplate", () => {
     expect(parsed.$schema).toContain("upshiftai.dev");
   });
 });
+
+describe("loadConfig hardening (malformed / mistyped config)", () => {
+  beforeEach(() => {
+    clearConfigCache();
+    if (existsSync(TMP)) rmSync(TMP, { recursive: true });
+  });
+
+  it("accepts a config file that starts with a UTF-8 BOM", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mkdirSync(TMP, { recursive: true });
+    writeFileSync(path.join(TMP, ".upshiftrc.json"), "﻿" + JSON.stringify({ upgradePolicy: { blockRisk: ["high"] } }));
+    const config = loadConfig(TMP);
+    expect(config.upgradePolicy?.blockRisk).toEqual(["high"]);
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it.each([
+    ["null", "null"],
+    ["[1, 2]", "an array"],
+    ['"string"', "a string"],
+    ["42", "a number"],
+  ])("ignores a top-level %s with a clear warning instead of a TypeError", (body, described) => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mkdirSync(TMP, { recursive: true });
+    writeFileSync(path.join(TMP, ".upshiftrc.json"), body);
+    const config = loadConfig(TMP);
+    expect(config.defaultMode).toBe("minor");
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    const msg = String(warnSpy.mock.calls[0][0]);
+    expect(msg).toContain("Failed to parse .upshiftrc.json");
+    expect(msg).toContain(`expected a JSON object at the top level, got ${described}`);
+    expect(msg).not.toContain("TypeError");
+    warnSpy.mockRestore();
+  });
+
+  it("drops wrongly-typed fields with a warning and keeps the valid ones", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeConfig({
+      ignore: "lodash",
+      autoConfirm: "yes",
+      testCommand: 42,
+      ai: { maxCredits: -1, autoEnable: true },
+      scan: "high",
+      approval: { mode: "auto", requireFor: "major", webhookUrl: "https://example.com/hook" },
+      upgradePolicy: { blockRisk: "high" },
+      registry: { url: 123 },
+      defaultMode: "patch",
+    });
+    const config = loadConfig(TMP);
+
+    // Invalid values fall back to defaults instead of crashing later (e.g. blockRisk.join is not a function)
+    expect(config.ignore).toEqual([]);
+    expect(config.autoConfirm).toBe(false);
+    expect(config.testCommand).toBeUndefined();
+    expect(config.ai).toEqual({ autoEnable: true, maxCredits: 50 });
+    expect(config.scan).toEqual({ exclude: [], minSeverity: "low" });
+    expect(config.approval).toEqual({ mode: "prompt", requireFor: ["major"], webhookUrl: "https://example.com/hook" });
+    expect(config.upgradePolicy?.blockRisk).toBeUndefined();
+    expect(config.registry?.url).toBeUndefined();
+    // Valid values are kept
+    expect(config.defaultMode).toBe("patch");
+    expect(shouldIgnorePackage(config, "lodash")).toBe(false);
+
+    const messages = warnSpy.mock.calls.map((c) => String(c[0]));
+    for (const key of [
+      '"ignore"',
+      '"autoConfirm"',
+      '"testCommand"',
+      '"ai.maxCredits"',
+      '"scan"',
+      '"approval.mode"',
+      '"approval.requireFor"',
+      '"upgradePolicy.blockRisk"',
+      '"registry.url"',
+    ]) {
+      expect(messages.some((m) => m.includes(key))).toBe(true);
+    }
+    expect(messages.every((m) => m.startsWith("Warning: .upshiftrc.json:"))).toBe(true);
+    warnSpy.mockRestore();
+  });
+
+  it("rejects unknown blockRisk levels rather than silently never blocking", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeConfig({ upgradePolicy: { blockRisk: ["High"] } });
+    const config = loadConfig(TMP);
+    expect(config.upgradePolicy?.blockRisk).toBeUndefined();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"upgradePolicy.blockRisk"'));
+    warnSpy.mockRestore();
+  });
+
+  it("does not warn for a fully valid config", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    writeConfig(JSON.parse(createConfigTemplate()));
+    loadConfig(TMP);
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+});
+
+describe("shouldIgnorePackage glob escaping", () => {
+  const cfg = (ignore: string[]): UpshiftConfig => ({ ignore });
+
+  it("treats regex metacharacters in patterns literally", () => {
+    expect(shouldIgnorePackage(cfg(["lodash.*"]), "lodash.merge")).toBe(true);
+    // `.` must not match an arbitrary character
+    expect(shouldIgnorePackage(cfg(["lodash.*"]), "lodashXmerge")).toBe(false);
+  });
+
+  it("does not throw on patterns that are invalid regexes", () => {
+    expect(() => shouldIgnorePackage(cfg(["c++*"]), "c++-addon")).not.toThrow();
+    expect(shouldIgnorePackage(cfg(["c++*"]), "c++-addon")).toBe(true);
+    expect(shouldIgnorePackage(cfg(["(foo*"]), "(foobar")).toBe(true);
+  });
+});
