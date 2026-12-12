@@ -71,30 +71,44 @@ export function getTestCommandGo(cwd: string): string[] | null {
   return ["go", "test", "./..."];
 }
 
+/**
+ * `go get` argument for a module. Accepts `module@version` as the package name (and `--to` with or
+ * without the leading `v`); previously `module@v1.2.3` became `module@v1.2.3@latest`, which go rejects.
+ */
+export function goGetTarget(packageName: string, toVersion?: string): string {
+  const at = packageName.lastIndexOf("@");
+  const module = at > 0 ? packageName.slice(0, at) : packageName;
+  const embedded = at > 0 ? packageName.slice(at + 1) : undefined;
+  let version = toVersion ?? embedded ?? "latest";
+  if (/^\d+\.\d+(\.\d+)?([-+].*)?$/.test(version)) version = `v${version}`;
+  return `${module}@${version}`;
+}
+
 export async function runGoUpgrade(options: GoUpgradeOptions): Promise<void> {
   const spinner = ora(`Upgrading ${options.packageName} (Go)...`).start();
-  const backupDir = createBackupGo(options.cwd);
-  const target = options.toVersion ? `@${options.toVersion}` : "@latest";
+  const target = goGetTarget(options.packageName, options.toVersion);
 
   if (options.dryRun) {
+    // Dry run must not touch the working tree (previously it created a backup directory).
     spinner.succeed("Dry run complete");
     process.stdout.write(
       [
         "Package manager: go",
-        `Command: go get ${options.packageName}${target}`,
-        `Backup dir: ${backupDir}`,
+        `Command: go get ${target}`,
+        "Backup: would be created in .upshift/backups",
         "Tests: go test ./... or config testCommand",
       ].join("\n") + "\n"
     );
     return;
   }
 
+  const backupDir = createBackupGo(options.cwd);
   try {
-    await runCommand("go", ["get", `${options.packageName}${target}`], options.cwd);
+    await runCommand("go", ["get", target], options.cwd);
     await runCommand("go", ["mod", "tidy"], options.cwd);
   } catch (err) {
     spinner.fail("Upgrade failed");
-    tryRollbackGo(options.cwd);
+    tryRollbackGo(options.cwd, backupDir);
     throw err;
   }
 
@@ -106,7 +120,7 @@ export async function runGoUpgrade(options: GoUpgradeOptions): Promise<void> {
       process.stdout.write(chalk.green("Tests passed.\n"));
     } catch {
       process.stdout.write(chalk.red("Tests failed. Rolling back.\n"));
-      tryRollbackGo(options.cwd);
+      tryRollbackGo(options.cwd, backupDir);
       throw new Error("Tests failed after upgrade");
     }
   } else if (!options.skipTests) {
