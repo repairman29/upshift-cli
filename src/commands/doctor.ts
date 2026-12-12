@@ -7,6 +7,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { execSync } from "child_process";
+import { describeSecret } from "../lib/redact.js";
 import * as fs from "fs";
 import * as path from "path";
 import semver from "semver";
@@ -78,7 +79,7 @@ export function doctorCommand(): Command {
       checks.push({
         name: "UPSHIFT_API_TOKEN",
         status: apiToken ? "ok" : "info",
-        detail: apiToken ? `Set (${apiToken.slice(0, 8)}...)` : "Not set — needed for AI features and org credits",
+        detail: apiToken ? describeSecret(apiToken) : "Not set — needed for AI features and org credits",
       });
 
       // 6. Upshift API reachability

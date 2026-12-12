@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { filterFilesInsideRoot } from "./safe-path.js";
 
 export type MigrationStep = {
   id: string;
@@ -156,10 +157,12 @@ function collectSourceFiles(dir: string, baseDir: string): string[] {
   const ext = [".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"];
   for (const e of entries) {
     const full = path.join(dir, e.name);
+    // Never follow symlinks: a linked file or directory may point outside the project.
+    if (e.isSymbolicLink()) continue;
     if (e.isDirectory()) {
       if (e.name === "node_modules" || e.name === ".git" || e.name === "dist") continue;
       results.push(...collectSourceFiles(full, baseDir));
-    } else if (ext.some((x) => e.name.endsWith(x))) {
+    } else if (e.isFile() && ext.some((x) => e.name.endsWith(x))) {
       results.push(path.relative(baseDir, full));
     }
   }
@@ -200,7 +203,7 @@ export function applyTemplate(options: ApplyTemplateOptions): ApplyResult {
     stepResults: [],
   };
 
-  const sourceFiles = collectSourceFiles(cwd, cwd);
+  const sourceFiles = filterFilesInsideRoot(cwd, collectSourceFiles(cwd, cwd));
 
   for (const step of template.steps) {
     if (step.package && step.version) {

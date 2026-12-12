@@ -1,3 +1,5 @@
+import { redactError } from "./redact.js";
+
 export type NotificationChannel = "slack" | "discord" | "webhook";
 
 export type NotificationResult = {
@@ -151,7 +153,7 @@ async function sendSlackNotification(
     return {
       channel: "slack",
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: redactError(error, [webhookUrl]),
     };
   }
 }
@@ -236,7 +238,7 @@ async function sendDiscordNotification(payload: NotificationPayload, webhookUrl:
     return {
       channel: "discord",
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: redactError(error, [webhookUrl]),
     };
   }
 }
@@ -269,7 +271,7 @@ async function sendGenericWebhook(
     return {
       channel: "webhook",
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: redactError(error, [url, ...Object.values(headers ?? {})]),
     };
   }
 }
