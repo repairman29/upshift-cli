@@ -1,0 +1,113 @@
+name: Bug report
+description: Something in the Upshift CLI or GitHub Action does not work as documented.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug.
+
+        **Security problem?** Do not file it here. Follow [SECURITY.md](https://github.com/repairman29/upshift-cli/blob/main/SECURITY.md) and report it privately.
+
+        **Before you paste output,** remove API keys, tokens, webhook URLs and private package names.
+
+  - type: input
+    id: version
+    attributes:
+      label: Upshift version
+      description: Output of `upshift --version`.
+      placeholder: "0.5.7"
+    validations:
+      required: true
+
+  - type: input
+    id: command
+    attributes:
+      label: Command you ran
+      description: The full command, including flags.
+      placeholder: "upshift upgrade react --cwd ."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ecosystem
+    attributes:
+      label: Ecosystem
+      options:
+        - Node.js (npm)
+        - Node.js (yarn)
+        - Node.js (pnpm)
+        - Python
+        - Ruby
+        - Go
+        - Rust
+        - Monorepo / workspaces
+        - Not applicable
+    validations:
+      required: true
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - CLI, run locally
+        - CLI in CI
+        - GitHub Action (action.yml)
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected to see instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: A minimal `package.json` (or other manifest), or a link to a public repository, helps most.
+      placeholder: |
+        1. Create a project with ...
+        2. Run `upshift ...`
+        3. See ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Relevant terminal output. `upshift doctor` output is also useful. This is formatted as code automatically.
+      render: shell
+
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      description: Output of `node --version`. Upshift needs 20.17 or newer.
+      placeholder: "v22.11.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "macOS 15, Ubuntu 24.04, Windows 11 ..."
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and this has not been reported.
+          required: true
+        - label: I removed secrets (API keys, tokens, webhook URLs) from everything above.
+          required: true
