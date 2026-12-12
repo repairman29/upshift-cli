@@ -204,7 +204,11 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       spinner.start(`Upgrading ${options.packageName}...`);
     }
 
-    backupDir = createManifestBackup(options.cwd, backupFiles).dir;
+    backupDir = createManifestBackup(options.cwd, backupFiles, {
+      package: options.packageName,
+      from: currentVersion ?? undefined,
+      to: targetVersion ?? undefined,
+    }).dir;
     guard = installInterruptRollback({
       cwd: options.cwd,
       backupDir,
