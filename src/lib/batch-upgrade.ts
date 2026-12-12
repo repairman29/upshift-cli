@@ -16,6 +16,7 @@ import { loadConfig, parseTestCommand } from "./config.js";
 import { assessRisk } from "./explain.js";
 import { getBackupFileList, tryRollback } from "./upgrade.js";
 import { createManifestBackup } from "./backup.js";
+import { formatExcluded, partitionExcluded, resolveExcludePatterns, type ExcludedPackage } from "./exclude.js";
 import { detectEcosystem } from "./ecosystem.js";
 import { getPythonOutdated, getRubyOutdated, getGoOutdated } from "./ecosystem.js";
 import { runCommand } from "./exec.js";
@@ -33,6 +34,8 @@ export type BatchUpgradeOptions = {
   isolate?: boolean;
   /** Write a machine-readable JSON report of the run to this path. */
   reportPath?: string;
+  /** Package names / globs to skip (from --exclude); the config file's `exclude`/`ignore` are added. */
+  exclude?: string[];
 };
 
 export type BatchMode = BatchUpgradeOptions["mode"];
@@ -63,6 +66,8 @@ export type BatchReport = {
   tests: "passed" | "failed" | "skipped" | "none" | "not-run";
   /** True when a failed test run caused every upgrade in the batch to be reverted. */
   rolledBack: boolean;
+  /** Outdated packages skipped by --exclude or the config's `exclude`/`ignore` (always set by this version; absent in older reports). */
+  excluded?: ExcludedPackage[];
 };
 
 export type UpgradeCandidate = {
@@ -102,11 +107,13 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
     const report = newReport(packageManager, options);
     spinner.text = `Using ${packageManager}...`;
 
-    const outdatedRaw = await getOutdatedPackages(options.cwd, packageManager);
-    if (outdatedRaw.length === 0) {
+    const outdatedAll = await getOutdatedPackages(options.cwd, packageManager);
+    if (outdatedAll.length === 0) {
       spinner.succeed("All dependencies are up to date!");
       return report;
     }
+    const outdatedRaw = applyExcludes(options, outdatedAll, report, spinner);
+    if (outdatedRaw.length === 0) return report;
 
     let candidates = selectCandidates(outdatedRaw, options.mode);
 
@@ -329,11 +336,13 @@ async function runBatchUpgradeEcosystem(
   const report = newReport(ecosystem, options);
   const spinner = ora(`Scanning for outdated ${adapter.noun}...`).start();
   try {
-    const outdatedRaw = await adapter.outdated(options.cwd);
-    if (outdatedRaw.length === 0) {
+    const outdatedAll = await adapter.outdated(options.cwd);
+    if (outdatedAll.length === 0) {
       spinner.succeed(`All ${adapter.label} dependencies are up to date!`);
       return report;
     }
+    const outdatedRaw = applyExcludes(options, outdatedAll, report, spinner);
+    if (outdatedRaw.length === 0) return report;
     const candidates = selectCandidates(outdatedRaw, options.mode);
     if (candidates.length === 0) {
       reportNoCandidates(spinner, outdatedRaw.length, options.mode, false);
@@ -449,6 +458,7 @@ function newReport(ecosystem: string, options: BatchUpgradeOptions): BatchReport
     failed: [],
     tests: "not-run",
     rolledBack: false,
+    excluded: [],
   };
 }
 
@@ -496,6 +506,27 @@ function printCandidates(candidates: UpgradeCandidate[]): void {
       `  ${chalk.cyan(pkg.name.padEnd(30))} ${pkg.current.padEnd(12)} → ${typeColor(pkg.target.padEnd(12))} ${chalk.gray(`(${pkg.upgradeType})`)}\n`
     );
   }
+}
+
+/**
+ * Drop packages matching --exclude / the config's `exclude`/`ignore` BEFORE anything is planned,
+ * backed up or installed, record them in the report and say so. Returns the packages left.
+ */
+function applyExcludes<T extends { name: string }>(
+  options: BatchUpgradeOptions,
+  outdated: T[],
+  report: BatchReport,
+  spinner: { succeed: (text: string) => unknown }
+): T[] {
+  const patterns = resolveExcludePatterns(options.cwd, "upgrade", options.exclude ?? []);
+  const { kept, excluded } = partitionExcluded(outdated, patterns);
+  report.excluded = excluded;
+  if (excluded.length === 0) return kept;
+  if (kept.length === 0) {
+    spinner.succeed(`Nothing to upgrade: all ${outdated.length} outdated packages are excluded`);
+  }
+  process.stdout.write(chalk.gray(`${formatExcluded(excluded)}\n`));
+  return kept;
 }
 
 function reportNoCandidates(

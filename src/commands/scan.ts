@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import { runScan } from "../lib/scan.js";
+import { collectExclude } from "../lib/exclude.js";
 import { writeJsonError } from "../lib/json-output.js";
 import { validateOrExit, fsPathSchema, webhookUrlSchema } from "../lib/validate.js";
 // Applies NO_COLOR to the shared chalk instance for every command (scan is loaded first by cli.ts).
@@ -20,6 +21,12 @@ export function scanCommand(): Command {
     )
     .option("--cwd <path>", "Project directory to scan", process.cwd())
     .option("--org <orgId>", "Attribute this scan to an org's shared credit pool (Team plan)")
+    .option(
+      "--exclude <pattern>",
+      "Leave packages out of the results (name or glob like @types/*; repeatable or comma-separated)",
+      collectExclude,
+      []
+    )
     .action(async (options) => {
       validateOrExit(fsPathSchema, options.cwd);
       if (options.report) validateOrExit(fsPathSchema, options.report);
@@ -47,6 +54,7 @@ export function scanCommand(): Command {
           report: options.report,
           uploadUrl,
           uploadToken,
+          exclude: options.exclude,
         });
       } catch (error) {
         // Report the failure cleanly (no stack trace); --json keeps its one-document-on-stdout contract.

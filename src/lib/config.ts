@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from "fs";
 import path from "path";
 
 export type UpshiftConfig = {
-  // Packages to always skip when upgrading
+  // Packages to skip in `upgrade --all*`, `plan` and `scan` (exact names or globs like "@types/*").
+  // `exclude` and `ignore` are aliases; both are honoured.
+  exclude?: string[];
   ignore?: string[];
 
   // Default upgrade mode: "all" | "minor" | "patch"
@@ -170,6 +172,7 @@ export function sanitizeUserConfig(input: Record<string, unknown>): {
   };
 
   check(out, "ignore", "ignore", isStringArray, "an array of strings");
+  check(out, "exclude", "exclude", isStringArray, "an array of strings");
   check(out, "autoTest", "autoTest", (v) => typeof v === "boolean", "a boolean");
   check(out, "autoConfirm", "autoConfirm", (v) => typeof v === "boolean", "a boolean");
   check(
@@ -278,18 +281,29 @@ export function parseTestCommand(tc: string | string[] | undefined): string[] | 
   return parts.length > 0 ? parts : null;
 }
 
-export function shouldIgnorePackage(config: UpshiftConfig, packageName: string): boolean {
-  if (!config.ignore || config.ignore.length === 0) return false;
-
-  return config.ignore.some((pattern) => {
-    if (pattern.includes("*")) {
-      // Simple glob matching: only `*` is special; everything else (e.g. `.`, `+`) is literal.
-      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-      const regex = new RegExp("^" + escaped.replace(/\*/g, ".*") + "$");
-      return regex.test(packageName);
+/**
+ * The first pattern matching a package name, or null. A pattern is an exact name or a glob:
+ * `*` matches any run of characters (including "/", so "@types/*" works) and `?` one character;
+ * everything else is literal.
+ */
+export function matchPackagePattern(name: string, patterns: readonly string[]): string | null {
+  for (const pattern of patterns) {
+    if (pattern === name) return pattern;
+    if (!pattern.includes("*") && !pattern.includes("?")) continue;
+    let re = "";
+    for (const ch of pattern) {
+      if (ch === "*") re += ".*";
+      else if (ch === "?") re += ".";
+      else re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
     }
-    return packageName === pattern;
-  });
+    if (new RegExp(`^${re}$`).test(name)) return pattern;
+  }
+  return null;
+}
+
+/** True when the config's `exclude` / `ignore` patterns cover `packageName`. */
+export function shouldIgnorePackage(config: UpshiftConfig, packageName: string): boolean {
+  return matchPackagePattern(packageName, [...(config.exclude ?? []), ...(config.ignore ?? [])]) !== null;
 }
 
 export function createConfigTemplate(): string {

@@ -6,6 +6,7 @@ import chalk from "chalk";
 import { runScanForSuggest } from "./scan.js";
 import { getUpgradeType } from "./version-bump-kind.js";
 import { assessRisk } from "./explain.js";
+import { formatExcluded, partitionExcluded, resolveExcludePatterns } from "./exclude.js";
 import { readFileSync, existsSync } from "fs";
 import path from "path";
 
@@ -13,6 +14,8 @@ export type PlanOptions = {
   cwd: string;
   json: boolean;
   mode?: "all" | "minor" | "patch";
+  /** Package names / globs to leave out (from --exclude); the config's `exclude`/`ignore` are added. */
+  exclude?: string[];
 };
 
 export type PlanStep = {
@@ -53,11 +56,19 @@ export async function runPlan(options: PlanOptions): Promise<void> {
       `Could not scan dependencies in ${options.cwd}. Check that package.json is valid and run \`upshift scan\` for details.`
     );
   }
-  if (data.outdated.length === 0) {
+  const { kept: outdated, excluded } = partitionExcluded(
+    data.outdated,
+    resolveExcludePatterns(options.cwd, "plan", options.exclude ?? [])
+  );
+  const excludedJson = excluded.length ? { excluded } : {};
+  if (outdated.length === 0) {
     if (options.json) {
-      process.stdout.write(JSON.stringify({ steps: [], message: "No outdated packages" }, null, 2) + "\n");
+      process.stdout.write(
+        JSON.stringify({ steps: [], message: "No outdated packages", ...excludedJson }, null, 2) + "\n"
+      );
     } else {
       process.stdout.write(chalk.green("No outdated dependencies. Nothing to plan.\n"));
+      if (excluded.length) process.stdout.write(chalk.gray(`${formatExcluded(excluded)}\n`));
     }
     return;
   }
@@ -66,12 +77,14 @@ export async function runPlan(options: PlanOptions): Promise<void> {
   const steps: PlanStep[] = [];
   let order = 0;
 
-  for (const entry of data.outdated) {
-    const upgradeType = getUpgradeType(entry.current, entry.latest);
+  for (const entry of outdated) {
+    // Without node_modules `current` comes from the lockfile; fall back to the in-range `wanted`.
+    const from = entry.current || entry.wanted;
+    const upgradeType = getUpgradeType(from, entry.latest);
     if (mode === "minor" && upgradeType === "major") continue;
     if (mode === "patch" && upgradeType !== "patch") continue;
 
-    const risk = await assessRisk(options.cwd, entry.name, entry.current, entry.latest);
+    const risk = await assessRisk(options.cwd, entry.name, from, entry.latest);
     const reason =
       risk.level === "high"
         ? "Major or high risk—upgrade first and run tests"
@@ -83,7 +96,7 @@ export async function runPlan(options: PlanOptions): Promise<void> {
     steps.push({
       order: declaredIndex >= 0 ? declaredIndex : 1000 + order,
       name: entry.name,
-      current: entry.current,
+      current: from,
       target: entry.latest,
       upgradeType,
       risk: risk.level,
@@ -118,6 +131,7 @@ export async function runPlan(options: PlanOptions): Promise<void> {
             risk,
             reason,
           })),
+          ...excludedJson,
         },
         null,
         2
@@ -133,6 +147,7 @@ export async function runPlan(options: PlanOptions): Promise<void> {
       `  ${s.order}. ${chalk.cyan(s.name)} ${s.current} → ${s.target} ${riskColor(`(${s.risk}, ${s.upgradeType})`)} — ${s.reason}\n`
     );
   }
+  if (excluded.length) process.stdout.write(chalk.gray(`\n${formatExcluded(excluded)}\n`));
   process.stdout.write(
     chalk.gray("\nRun `upshift upgrade <package>` for each, or `upshift upgrade --all` to batch.\n")
   );
