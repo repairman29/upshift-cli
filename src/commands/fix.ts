@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { runFix } from "../lib/fix.js";
+import { writeJsonError } from "../lib/json-output.js";
 import { validateOrExit, packageNameSchema, versionSchema } from "../lib/validate.js";
 
 export function fixCommand(): Command {
@@ -29,8 +30,9 @@ export function fixCommand(): Command {
           json: options.json,
         });
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error";
-        console.error(`Error: ${message}`);
+        // --json: the failure is the one JSON document on stdout ({ error: { code, message } }).
+        if (options.json) writeJsonError(error, "FIX_FAILED");
+        else console.error(`Error: ${error instanceof Error ? error.message : "Unknown error"}`);
         process.exit(1);
       }
     });

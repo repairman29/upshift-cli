@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
 import { sendNotification, createScanNotification, type NotificationConfig } from "../lib/notifications.js";
-import { getOutdatedPackages, detectPackageManager, type PackageManager } from "../lib/package-manager.js";
+import { getOutdatedPackages, resolvePackageManager, type PackageManager } from "../lib/package-manager.js";
 import { getVulnerabilitySummaryForDirectory } from "../lib/scan.js";
 import { validateOrExit, webhookUrlSchema } from "../lib/validate.js";
 
@@ -150,7 +150,7 @@ async function runNotify(options: {
   const spinner = ora("Scanning dependencies...").start();
 
   try {
-    const pm = detectPackageManager(options.cwd);
+    const pm = resolvePackageManager(options.cwd).pm;
     const outdated = await getOutdatedPackages(options.cwd, pm);
 
     const outdatedCount = outdated.length;

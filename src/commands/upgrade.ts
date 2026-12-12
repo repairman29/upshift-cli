@@ -18,7 +18,7 @@ export function upgradeCommand(): Command {
     .option("--skip-tests", "Skip running tests after upgrade")
     .option(
       "--isolate",
-      "Batch mode (npm/yarn/pnpm): install and test each package on its own; revert only the ones that fail"
+      "Batch mode (npm/yarn/pnpm/bun): install and test each package on its own; revert only the ones that fail"
     )
     .option("--report <file>", "Batch mode: write a JSON report of planned, upgraded and failed packages")
     .addHelpText(

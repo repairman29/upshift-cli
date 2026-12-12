@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { runAudit } from "../lib/audit.js";
+import { writeJsonError } from "../lib/json-output.js";
 
 export function auditCommand(): Command {
   return new Command("audit")
@@ -17,8 +18,9 @@ export function auditCommand(): Command {
           fix: options.fix,
         });
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error";
-        console.error(`Error: ${message}`);
+        // --json: the failure is the one JSON document on stdout ({ error: { code, message } }).
+        if (options.json) writeJsonError(error, "AUDIT_FAILED");
+        else console.error(`Error: ${error instanceof Error ? error.message : "Unknown error"}`);
         process.exit(1);
       }
     });

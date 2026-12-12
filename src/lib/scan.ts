@@ -3,6 +3,7 @@ import ora from "ora";
 import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
+import { getBunOutdated, resolvePackageManager, type PackageManager } from "./package-manager.js";
 import { summarizeVulnerabilityCounts } from "./health-score.js";
 import {
   detectEcosystem,
@@ -267,18 +268,9 @@ async function getPythonLicenses(cwd: string): Promise<Record<string, string>> {
   return licenses;
 }
 
-function detectPackageManager(cwd: string): "npm" | "yarn" | "pnpm" {
-  const pnpmLock = path.join(cwd, "pnpm-lock.yaml");
-  const yarnLock = path.join(cwd, "yarn.lock");
-  const npmLock = path.join(cwd, "package-lock.json");
-  const pkgJson = path.join(cwd, "package.json");
-
-  if (existsSync(pnpmLock)) return "pnpm";
-  if (existsSync(yarnLock)) return "yarn";
-  if (existsSync(npmLock)) return "npm";
-  if (existsSync(pkgJson)) return "npm";
-
-  throw new Error("No package.json or lockfile found. Run in a project directory.");
+/** Package manager for a scan: workspace packages use the lockfile at the workspace root. */
+function detectPackageManager(cwd: string): PackageManager {
+  return resolvePackageManager(cwd).pm;
 }
 
 /**
@@ -361,10 +353,7 @@ function parseOutdatedJson(
   return entries;
 }
 
-export async function getOutdatedDependencies(
-  packageManager: "npm" | "yarn" | "pnpm",
-  cwd: string
-): Promise<OutdatedEntry[]> {
+export async function getOutdatedDependencies(packageManager: PackageManager, cwd: string): Promise<OutdatedEntry[]> {
   assertPackageJsonParses(cwd);
 
   if (packageManager === "npm") {
@@ -441,13 +430,15 @@ export async function getOutdatedDependencies(
     }));
   }
 
+  if (packageManager === "bun") {
+    // `bun outdated` has no --json flag: parse its table (throws OUTDATED_FAILED on errors).
+    return getBunOutdated(cwd);
+  }
+
   return [];
 }
 
-async function getVulnerabilities(
-  packageManager: "npm" | "yarn" | "pnpm",
-  cwd: string
-): Promise<VulnerabilitySummary | null> {
+async function getVulnerabilities(packageManager: PackageManager, cwd: string): Promise<VulnerabilitySummary | null> {
   if (packageManager === "npm") {
     const result = await runCommand("npm", ["audit", "--json"], cwd, [0, 1, 2]);
     const stdout = result.stdout.trim();
@@ -569,7 +560,7 @@ async function getVulnerabilities(
  */
 export async function getVulnerabilitySummaryForDirectory(
   cwd: string,
-  pm: "npm" | "yarn" | "pnpm"
+  pm: PackageManager
 ): Promise<{ vulnerabilityCount: number; criticalCount: number }> {
   try {
     const summary = await getVulnerabilities(pm, cwd);

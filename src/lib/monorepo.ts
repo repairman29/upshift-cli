@@ -3,7 +3,7 @@ import path from "path";
 import { glob } from "glob";
 
 export type MonorepoType =
-  "npm-workspaces" | "yarn-workspaces" | "pnpm-workspaces" | "lerna" | "turborepo" | "nx" | "none";
+  "npm-workspaces" | "yarn-workspaces" | "pnpm-workspaces" | "bun-workspaces" | "lerna" | "turborepo" | "nx" | "none";
 
 export type WorkspaceInfo = {
   name: string;
@@ -94,6 +94,14 @@ function detectMonorepoType(cwd: string): MonorepoType {
     ) {
       return "yarn-workspaces";
     }
+    if (
+      existsSync(path.join(cwd, "bun.lock")) ||
+      existsSync(path.join(cwd, "bun.lockb")) ||
+      existsSync(path.join(cwd, "bunfig.toml")) ||
+      pmField.startsWith("bun@")
+    ) {
+      return "bun-workspaces";
+    }
     return "npm-workspaces";
   }
 
@@ -102,7 +110,9 @@ function detectMonorepoType(cwd: string): MonorepoType {
 
 function getWorkspacePatterns(cwd: string, type: MonorepoType): string[] {
   if (type === "pnpm-workspaces") return getPnpmWorkspacePatterns(cwd);
-  if (type === "npm-workspaces" || type === "yarn-workspaces") return getNpmWorkspacePatterns(cwd);
+  if (type === "npm-workspaces" || type === "yarn-workspaces" || type === "bun-workspaces") {
+    return getNpmWorkspacePatterns(cwd);
+  }
   if (type === "lerna") {
     const lerna = getLernaWorkspacePatterns(cwd);
     if (lerna) return lerna;
@@ -315,7 +325,14 @@ export function findWorkspaceRoot(startDir: string): MonorepoInfo | null {
   return null;
 }
 
-const LOCKFILES = ["pnpm-lock.yaml", "yarn.lock", "package-lock.json", "npm-shrinkwrap.json"] as const;
+const LOCKFILES = [
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+] as const;
 export type LockfileName = (typeof LOCKFILES)[number];
 
 /**

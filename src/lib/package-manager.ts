@@ -2,21 +2,85 @@ import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
+import { findLockfileRoot, findWorkspaceRoot } from "./monorepo.js";
 
-export type PackageManager = "npm" | "yarn" | "pnpm";
+export type PackageManager = "npm" | "yarn" | "pnpm" | "bun";
 
+const PACKAGE_MANAGERS: readonly PackageManager[] = ["npm", "yarn", "pnpm", "bun"];
+
+/** Lockfiles each package manager writes, in the order they are checked. Bun ≥1.2 writes the text `bun.lock`; older Bun wrote the binary `bun.lockb`. */
+const LOCKFILES_BY_PM: ReadonlyArray<[PackageManager, readonly string[]]> = [
+  ["pnpm", ["pnpm-lock.yaml"]],
+  ["yarn", ["yarn.lock"]],
+  ["bun", ["bun.lock", "bun.lockb"]],
+  ["npm", ["package-lock.json", "npm-shrinkwrap.json"]],
+];
+
+/**
+ * The package manager named by package.json's `packageManager` field (Corepack format, e.g.
+ * "pnpm@9.1.0+sha512..."), or null when it is absent, unreadable or names an unknown tool.
+ */
+export function readPackageManagerField(cwd: string): PackageManager | null {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8").replace(/^\uFEFF/, "")) as {
+      packageManager?: unknown;
+    };
+    if (typeof pkg.packageManager !== "string") return null;
+    const name = pkg.packageManager.trim().split("@")[0];
+    return (PACKAGE_MANAGERS as readonly string[]).includes(name) ? (name as PackageManager) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Package managers whose lockfile is present in `dir`, in precedence order (pnpm, yarn, bun, npm). */
+export function lockfileManagersIn(dir: string): PackageManager[] {
+  return LOCKFILES_BY_PM.filter(([, files]) => files.some((f) => existsSync(path.join(dir, f)))).map(([pm]) => pm);
+}
+
+/**
+ * Detect the package manager for `cwd` from the lockfile next to its package.json.
+ * When several lockfiles are present (e.g. a project mid-migration), package.json's
+ * `packageManager` field decides if it names one of them; otherwise pnpm > yarn > bun > npm.
+ * With no lockfile, the `packageManager` field is used, then npm.
+ *
+ * In a workspace package the lockfile usually lives at the workspace root: use
+ * {@link resolvePackageManager} there.
+ */
 export function detectPackageManager(cwd: string): PackageManager {
-  const pnpmLock = path.join(cwd, "pnpm-lock.yaml");
-  const yarnLock = path.join(cwd, "yarn.lock");
-  const npmLock = path.join(cwd, "package-lock.json");
-  const pkgJson = path.join(cwd, "package.json");
-
-  if (existsSync(pnpmLock)) return "pnpm";
-  if (existsSync(yarnLock)) return "yarn";
-  if (existsSync(npmLock)) return "npm";
-  if (existsSync(pkgJson)) return "npm";
+  const fromField = readPackageManagerField(cwd);
+  const present = lockfileManagersIn(cwd);
+  if (present.length > 0) {
+    return fromField && present.includes(fromField) ? fromField : present[0];
+  }
+  if (fromField) return fromField;
+  if (existsSync(path.join(cwd, "package.json"))) return "npm";
 
   throw new Error("No package.json or lockfile found. Run in a project directory.");
+}
+
+/**
+ * Detect the package manager for `cwd`, looking at the workspace root when `cwd` is a workspace
+ * package without its own lockfile (npm/yarn/pnpm/Bun workspaces keep one lockfile at the root).
+ * `lockRoot` is the directory whose lockfile governs installs in `cwd`.
+ */
+export function resolvePackageManager(cwd: string): { pm: PackageManager; lockRoot: string } {
+  const lockRoot = findLockfileRoot(cwd);
+  if (lockRoot.lockfile) return { pm: detectPackageManager(lockRoot.dir), lockRoot: lockRoot.dir };
+
+  // No lockfile yet: a workspace root's `packageManager` field still applies to its packages.
+  if (!readPackageManagerField(cwd)) {
+    try {
+      const root = findWorkspaceRoot(cwd);
+      if (root && path.resolve(root.root) !== path.resolve(cwd)) {
+        const fromRoot = readPackageManagerField(root.root);
+        if (fromRoot) return { pm: fromRoot, lockRoot: root.root };
+      }
+    } catch {
+      // unreadable workspace config: fall back to cwd
+    }
+  }
+  return { pm: detectPackageManager(cwd), lockRoot: cwd };
 }
 
 export type OutdatedPackage = {
@@ -98,7 +162,79 @@ export async function getOutdatedPackages(cwd: string, pm?: PackageManager): Pro
     }));
   }
 
+  if (packageManager === "bun") {
+    return getBunOutdated(cwd);
+  }
+
   return [];
+}
+
+/** Run `bun outdated` (which has no --json flag) and parse its table; throws if Bun reports an error. */
+export async function getBunOutdated(cwd: string): Promise<OutdatedPackage[]> {
+  const result = await runCommand("bun", ["outdated"], cwd, [0, 1]);
+  if (result.exitCode !== 0) {
+    const reason =
+      result.stderr
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join("; ") || "no error output";
+    throw Object.assign(new Error(`bun outdated failed in ${cwd}: ${reason}`), { code: "OUTDATED_FAILED" });
+  }
+  return parseBunOutdated(result.stdout);
+}
+
+const BUN_DEP_TYPES: Record<string, string> = {
+  dev: "devDependencies",
+  peer: "peerDependencies",
+  optional: "optionalDependencies",
+};
+
+/**
+ * Parse the table `bun outdated` prints (Bun has no `--json` for it). Accepts ASCII `|` and
+ * box-drawing `│` separators and ANSI colour codes; columns are found by header name, so the
+ * extra `Workspace` column Bun adds with `--filter` is fine. Output with no table (nothing outdated)
+ * yields []. A table without the expected header throws rather than silently reporting "up to date".
+ */
+export function parseBunOutdated(output: string): OutdatedPackage[] {
+  const clean = output.replace(/\x1b\[[0-9;]*m/g, "");
+  const rows = clean
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /^[|│]/.test(l))
+    .map((l) =>
+      l
+        .replace(/^[|│]|[|│]$/g, "")
+        .split(/[|│]/)
+        .map((c) => c.trim())
+    )
+    // separator rows are made only of dashes / box-drawing rules
+    .filter((cells) => cells.some((c) => c && !/^[-─┼┬┴├┤┌┐└┘]+$/.test(c)));
+  if (rows.length === 0) return [];
+
+  const header = rows[0].map((c) => c.toLowerCase());
+  const col = (name: string) => header.indexOf(name);
+  const [iName, iCurrent, iUpdate, iLatest] = [col("package"), col("current"), col("update"), col("latest")];
+  if ([iName, iCurrent, iUpdate, iLatest].some((i) => i < 0)) {
+    throw Object.assign(new Error(`Unrecognised \`bun outdated\` output: ${rows[0].join(" | ").slice(0, 200)}`), {
+      code: "OUTDATED_FAILED",
+    });
+  }
+
+  const entries: OutdatedPackage[] = [];
+  for (const cells of rows.slice(1)) {
+    const m = /^(.+?)(?:\s+\((dev|peer|optional)\))?$/.exec(cells[iName] ?? "");
+    if (!m) continue;
+    entries.push({
+      name: m[1],
+      current: cells[iCurrent] ?? "",
+      wanted: cells[iUpdate] ?? "",
+      latest: cells[iLatest] ?? "",
+      type: m[2] ? BUN_DEP_TYPES[m[2]] : "dependencies",
+    });
+  }
+  return entries;
 }
 
 export type DeclaredDependency = {
@@ -143,8 +279,9 @@ export function getAddArgs(
   const spec = version ? `${packageName}@${tilde && /^\d/.test(version) ? "~" : ""}${version}` : packageName;
 
   const args = pm === "npm" ? ["install", spec] : ["add", spec];
-  if (declared?.dev) args.push(pm === "yarn" ? "--dev" : "--save-dev");
-  if (exact) args.push(pm === "yarn" ? "--exact" : "--save-exact");
+  const shortFlags = pm === "yarn" || pm === "bun";
+  if (declared?.dev) args.push(shortFlags ? "--dev" : "--save-dev");
+  if (exact) args.push(shortFlags ? "--exact" : "--save-exact");
   return args;
 }
 
@@ -171,6 +308,8 @@ export async function reinstallDependencies(cwd: string, pm?: PackageManager): P
     await runCommand("yarn", ["install"], cwd);
   } else if (packageManager === "pnpm") {
     await runCommand("pnpm", ["install"], cwd);
+  } else if (packageManager === "bun") {
+    await runCommand("bun", ["install"], cwd);
   }
 }
 
@@ -189,6 +328,9 @@ export async function runTests(cwd: string, pm?: PackageManager): Promise<void> 
     await runCommand("yarn", ["test"], cwd);
   } else if (packageManager === "pnpm") {
     await runCommand("pnpm", ["test"], cwd);
+  } else if (packageManager === "bun") {
+    // `bun test` is Bun's own test runner and ignores the "test" script; `bun run test` runs the script.
+    await runCommand("bun", ["run", "test"], cwd);
   }
 }
 
@@ -210,6 +352,8 @@ export async function runAudit(cwd: string, pm?: PackageManager): Promise<{ stdo
     return { stdout: result.stdout, exitCode: result.exitCode };
   }
 
+  if (packageManager === "bun") throw new Error(BUN_AUDIT_UNSUPPORTED);
+
   return { stdout: "", exitCode: 0 };
 }
 
@@ -224,8 +368,14 @@ export async function runAuditFix(cwd: string, pm?: PackageManager): Promise<voi
   } else if (packageManager === "pnpm") {
     // pnpm doesn't have audit fix either
     throw new Error("pnpm doesn't support audit fix. Run: npm audit fix");
+  } else if (packageManager === "bun") {
+    throw new Error(BUN_AUDIT_UNSUPPORTED);
   }
 }
+
+/** Shown when an audit is requested for a Bun project; `bun audit` output is not parsed yet. */
+export const BUN_AUDIT_UNSUPPORTED =
+  "Vulnerability audit is not supported for Bun projects yet. Run `bun audit` directly to see advisories.";
 
 export function getLockfileName(pm: PackageManager): string {
   switch (pm) {
@@ -235,7 +385,17 @@ export function getLockfileName(pm: PackageManager): string {
       return "yarn.lock";
     case "pnpm":
       return "pnpm-lock.yaml";
+    case "bun":
+      return "bun.lock";
   }
+}
+
+/**
+ * Every lockfile `pm` may read or write. Back up/restore all of them: Bun may have either the
+ * text `bun.lock` or the legacy binary `bun.lockb`.
+ */
+export function getLockfileNames(pm: PackageManager): string[] {
+  return pm === "bun" ? ["bun.lock", "bun.lockb"] : [getLockfileName(pm)];
 }
 
 export function getInstallCommand(pm: PackageManager): string {
@@ -246,6 +406,8 @@ export function getInstallCommand(pm: PackageManager): string {
       return "yarn";
     case "pnpm":
       return "pnpm install";
+    case "bun":
+      return "bun install";
   }
 }
 
@@ -259,5 +421,7 @@ export function getAddCommand(pm: PackageManager, packageName: string, version?:
       return `yarn add ${spec}`;
     case "pnpm":
       return `pnpm add ${spec}`;
+    case "bun":
+      return `bun add ${spec}`;
   }
 }

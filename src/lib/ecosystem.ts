@@ -1,5 +1,5 @@
 /**
- * Ecosystem detection: node (npm/yarn/pnpm), python (pip/poetry/pyproject), ruby (bundler), go, rust (cargo).
+ * Ecosystem detection: node (npm/yarn/pnpm/bun), python (pip/poetry/pyproject), ruby (bundler), go, rust (cargo).
  */
 
 import chalk from "chalk";
@@ -22,7 +22,9 @@ export function detectEcosystem(cwd: string): Ecosystem {
     existsSync(pkgJson) ||
     existsSync(path.join(cwd, "package-lock.json")) ||
     existsSync(path.join(cwd, "yarn.lock")) ||
-    existsSync(path.join(cwd, "pnpm-lock.yaml"))
+    existsSync(path.join(cwd, "pnpm-lock.yaml")) ||
+    existsSync(path.join(cwd, "bun.lock")) ||
+    existsSync(path.join(cwd, "bun.lockb"))
   ) {
     return "node";
   }

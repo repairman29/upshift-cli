@@ -6,7 +6,13 @@ import { glob } from "glob";
 import { filterFilesInsideRoot } from "./safe-path.js";
 import { createTwoFilesPatch } from "diff";
 import { consumeCredit } from "./credits.js";
-import { type AIProviderConfig, completeAI, formatMissingAIMessage, resolveAIProvider } from "./ai.js";
+import {
+  type AIProviderConfig,
+  completeAI,
+  formatAIProviderError,
+  formatMissingAIMessage,
+  resolveAIProvider,
+} from "./ai.js";
 import { emitAuditEvent } from "./audit-log.js";
 import { type ASTTransform, canHandleWithAST, applyASTTransform } from "./codemod.js";
 
@@ -50,11 +56,22 @@ export type FixResult = {
   regexFixCount?: number;
 };
 
+/** An error carrying a stable `code` for the `--json` error document (`{ error: { code, message } }`). */
+export class FixError extends Error {
+  constructor(
+    readonly code: "AI_NOT_CONFIGURED" | "AI_PROVIDER_ERROR" | "AI_BAD_RESPONSE",
+    message: string
+  ) {
+    super(message);
+    this.name = "FixError";
+  }
+}
+
 export async function runFix(options: FixOptions): Promise<void> {
   // Check AI provider configuration BEFORE doing any work or deducting hosted credits.
   const provider = resolveAIProvider();
   if (!provider) {
-    throw new Error(formatMissingAIMessage("fixes"));
+    throw new FixError("AI_NOT_CONFIGURED", formatMissingAIMessage("fixes"));
   }
 
   const mode = options.mode ?? "auto";
@@ -67,8 +84,23 @@ export async function runFix(options: FixOptions): Promise<void> {
     spinner.text = "Getting AI migration analysis...";
     const patterns = await getAIPatterns(options.packageName, currentVersion, targetVersion, provider);
 
+    const emptyResult = (): FixResult => ({
+      package: options.packageName,
+      fromVersion: currentVersion ?? null,
+      toVersion: targetVersion,
+      fixes: [],
+      applied: false,
+      astFixCount: 0,
+      regexFixCount: 0,
+    });
+
     if (patterns.length === 0) {
       spinner.succeed("No code changes needed for this upgrade");
+      // --json: keep the contract (one JSON document, same schema) even when there is nothing to fix.
+      if (options.json) {
+        process.stdout.write(JSON.stringify(emptyResult(), null, 2) + "\n");
+        return;
+      }
       process.stdout.write(
         chalk.green(`\n${options.packageName} ${currentVersion} → ${targetVersion} requires no code modifications.\n`)
       );
@@ -136,6 +168,10 @@ export async function runFix(options: FixOptions): Promise<void> {
     );
 
     if (fixes.length === 0) {
+      if (options.json) {
+        process.stdout.write(JSON.stringify(emptyResult(), null, 2) + "\n");
+        return;
+      }
       process.stdout.write(chalk.green("\nNo matching patterns found in your codebase.\n"));
       process.stdout.write(chalk.gray("Your code may already be compatible, or you're not using the affected APIs.\n"));
       return;
@@ -340,22 +376,52 @@ To version: ${toVersion}
 
 What code patterns need to change for this upgrade? Include astTransform where applicable.`;
 
-  const content = await completeAI(provider, {
-    systemPrompt,
-    userPrompt,
-    maxTokens: 2000,
-    temperature: 0.2,
-  });
-  if (!content) return [];
-
+  let content: string;
   try {
-    const cleaned = content.replace(/```json\n?|\n?```/g, "").trim();
-    const patterns = JSON.parse(cleaned) as MigrationPattern[];
-    return Array.isArray(patterns) ? patterns : [];
-  } catch {
-    console.error("Failed to parse AI response:", content);
-    return [];
+    content = await completeAI(provider, {
+      systemPrompt,
+      userPrompt,
+      maxTokens: 2000,
+      temperature: 0.2,
+    });
+  } catch (err) {
+    throw new FixError("AI_PROVIDER_ERROR", formatAIProviderError(provider, err));
   }
+  return parseAIPatterns(content, provider.label);
+}
+
+/**
+ * Parse the model's migration patterns. An empty, non-JSON or wrongly shaped reply is an error,
+ * never "no code changes needed": that would report success for a fix that was never analysed.
+ * A valid empty array `[]` does mean no changes. Entries missing `pattern`/`replacement` are dropped.
+ */
+export function parseAIPatterns(content: string, label = "AI provider"): MigrationPattern[] {
+  const fail = (why: string) =>
+    new FixError(
+      "AI_BAD_RESPONSE",
+      `${label} returned ${why}, so no fixes could be computed. Try again, or use a stronger model.`
+    );
+  const cleaned = (content ?? "").replace(/```(?:json)?\n?|\n?```/g, "").trim();
+  if (!cleaned) throw fail("an empty response");
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    throw fail(`a response that is not JSON (starts with: ${JSON.stringify(cleaned.slice(0, 80))})`);
+  }
+  if (!Array.isArray(parsed)) throw fail("JSON that is not an array of patterns");
+
+  const valid = parsed.filter(
+    (p): p is MigrationPattern =>
+      !!p &&
+      typeof p === "object" &&
+      typeof (p as MigrationPattern).pattern === "string" &&
+      (p as MigrationPattern).pattern !== "" &&
+      typeof (p as MigrationPattern).replacement === "string"
+  );
+  if (parsed.length > 0 && valid.length === 0) throw fail("patterns without `pattern`/`replacement` fields");
+  return valid.map((p) => ({ ...p, description: typeof p.description === "string" ? p.description : "" }));
 }
 
 // ─── File scanning ────────────────────────────────────────────────────────────

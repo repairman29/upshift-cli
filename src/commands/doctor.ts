@@ -9,6 +9,7 @@ import chalk from "chalk";
 import { execSync } from "child_process";
 import { describeSecret } from "../lib/redact.js";
 import { resolveAIProvider } from "../lib/ai.js";
+import { resolvePackageManager } from "../lib/package-manager.js";
 import * as fs from "fs";
 import * as path from "path";
 import semver from "semver";
@@ -52,11 +53,10 @@ export function doctorCommand(): Command {
       // 3. Package manager detection
       const pkgJsonPath = path.join(cwd, "package.json");
       if (fs.existsSync(pkgJsonPath)) {
-        const hasPnpmLock = fs.existsSync(path.join(cwd, "pnpm-lock.yaml"));
-        const hasYarnLock = fs.existsSync(path.join(cwd, "yarn.lock"));
-        const hasNpmLock = fs.existsSync(path.join(cwd, "package-lock.json"));
-        const pm = hasPnpmLock ? "pnpm" : hasYarnLock ? "yarn" : "npm";
-        checks.push({ name: "Package manager", status: "ok", detail: `Detected: ${pm}` });
+        // Same detection the upgrade/scan commands use (lockfile, workspace root, packageManager field).
+        const { pm, lockRoot } = resolvePackageManager(cwd);
+        const where = path.resolve(lockRoot) !== path.resolve(cwd) ? ` (lockfile at workspace root ${lockRoot})` : "";
+        checks.push({ name: "Package manager", status: "ok", detail: `Detected: ${pm}${where}` });
       } else {
         checks.push({
           name: "Package manager",

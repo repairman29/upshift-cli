@@ -5,7 +5,13 @@ import path from "path";
 import semver from "semver";
 import { runCommand } from "./exec.js";
 import { consumeCredit } from "./credits.js";
-import { completeAI, formatAIProviderError, formatMissingAIMessage, resolveAIProvider } from "./ai.js";
+import {
+  classifyAIProviderError,
+  completeAI,
+  formatAIProviderError,
+  formatMissingAIMessage,
+  resolveAIProvider,
+} from "./ai.js";
 import { detectEcosystem } from "./ecosystem.js";
 import { fetchWithTimeout } from "./http.js";
 import { findDeclaredPythonVersion } from "./python-manifest.js";
@@ -808,6 +814,10 @@ Upgrade command: ${upgradeCmd}`;
     return content;
   } catch (error) {
     const msg = formatAIProviderError(provider, error);
-    return msg.startsWith("Invalid API key") || msg.includes("quota exceeded") ? chalk.red(msg) : chalk.yellow(msg);
+    // Configuration problems the user must fix are red; transient ones (rate limit, network) yellow.
+    const kind = classifyAIProviderError(error);
+    return kind === "auth" || kind === "forbidden" || kind === "quota" || kind === "model"
+      ? chalk.red(msg)
+      : chalk.yellow(msg);
   }
 }
