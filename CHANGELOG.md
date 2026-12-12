@@ -21,6 +21,11 @@ All notable changes to `upshift-cli` are listed here. Versions follow [semver](h
 - `pr-description --from-report <file>`: a PR body for what a batch run actually landed and what it held back.
 - `upgrade --help` documents exit codes and an unattended example.
 
+### Docs
+
+- README install now leads with `npx upshift-cli@latest` and the Node.js 20.17+ requirement, adds a quickstart, CI/Node badges, and a full command list.
+- New `src/docs.test.ts` guard: Markdown links must point at the public `repairman29/upshift-cli` repo, relative links/anchors must resolve, and every documented `upshift` command and flag must exist in the CLI.
+
 ## 0.5.7 (2026-12-12)
 
 ### Security
