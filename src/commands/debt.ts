@@ -3,6 +3,7 @@ import chalk from "chalk";
 import { classifyBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
 import { runScanForSuggest } from "../lib/scan.js";
+import { formatCurrent, type CurrentSource } from "../lib/locked-versions.js";
 import { writeJson, writeJsonError } from "../lib/json-output.js";
 
 /** Rough effort in engineer-hours to upgrade one package */
@@ -33,6 +34,8 @@ const HAS_CODEMOD = new Set([
 interface DebtEntry {
   name: string;
   current: string;
+  /** Present when `current` was read from the lockfile/package.json (node_modules not installed). */
+  currentSource?: CurrentSource;
   latest: string;
   bumpType: "patch" | "minor" | "major";
   hasCodemod: boolean;
@@ -75,7 +78,10 @@ export function debtCommand(): Command {
         const entries: DebtEntry[] = [];
 
         for (const pkg of data.outdated) {
-          const bumpType: DebtEntry["bumpType"] = classifyBump(pkg.current, pkg.latest) ?? "patch";
+          // `current` is filled from the lockfile when node_modules is absent; if it is still unknown,
+          // the in-range `wanted` version has the same major, so a 5→10 jump is never called "patch".
+          const bumpType: DebtEntry["bumpType"] =
+            classifyBump(pkg.current, pkg.latest) ?? classifyBump(pkg.wanted, pkg.latest) ?? "patch";
 
           const hasCodemod = HAS_CODEMOD.has(pkg.name);
           const effort =
@@ -90,6 +96,7 @@ export function debtCommand(): Command {
           entries.push({
             name: pkg.name,
             current: pkg.current,
+            ...(pkg.currentSource ? { currentSource: pkg.currentSource } : {}),
             latest: pkg.latest,
             bumpType,
             hasCodemod,
@@ -158,7 +165,7 @@ export function debtCommand(): Command {
           for (const e of sorted.slice(0, 6)) {
             const cm = e.hasCodemod ? chalk.cyan(" (codemod available)") : "";
             console.log(
-              `    ${chalk.red(e.name.padEnd(28))} ${e.current} → ${e.latest}  ${fmtHours(e.effortHours)}${cm}`
+              `    ${chalk.red(e.name.padEnd(28))} ${formatCurrent(e)} → ${e.latest}  ${fmtHours(e.effortHours)}${cm}`
             );
           }
           if (sorted.length > 6) console.log(chalk.gray(`    ... and ${sorted.length - 6} more`));

@@ -3,6 +3,7 @@ import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
 import { findLockfileRoot, findWorkspaceRoot } from "./monorepo.js";
+import { normalizeOutdated, type CurrentSource } from "./locked-versions.js";
 
 export type PackageManager = "npm" | "yarn" | "pnpm" | "bun";
 
@@ -85,13 +86,24 @@ export function resolvePackageManager(cwd: string): { pm: PackageManager; lockRo
 
 export type OutdatedPackage = {
   name: string;
+  /** Installed version; filled from the lockfile/package.json when node_modules is absent ("" if unknown). */
   current: string;
   wanted: string;
   latest: string;
   type?: string;
+  /** Set when `current` came from the lockfile or package.json rather than the package manager. */
+  currentSource?: CurrentSource;
 };
 
+/**
+ * Outdated direct dependencies. npm/pnpm omit `current` without node_modules (fresh clone);
+ * it is then filled from the lockfile or package.json (see `currentSource`).
+ */
 export async function getOutdatedPackages(cwd: string, pm?: PackageManager): Promise<OutdatedPackage[]> {
+  return normalizeOutdated(cwd, await getOutdatedPackagesRaw(cwd, pm));
+}
+
+async function getOutdatedPackagesRaw(cwd: string, pm?: PackageManager): Promise<OutdatedPackage[]> {
   const packageManager = pm ?? detectPackageManager(cwd);
 
   if (packageManager === "npm") {

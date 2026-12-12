@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
 import { getBunOutdated, resolvePackageManager, type PackageManager } from "./package-manager.js";
+import { normalizeOutdated, formatCurrent, type CurrentSource } from "./locked-versions.js";
+import { formatExcluded, partitionExcluded, resolveExcludePatterns, type ExcludedPackage } from "./exclude.js";
 import { summarizeVulnerabilityCounts } from "./health-score.js";
 import {
   detectEcosystem,
@@ -23,14 +25,19 @@ export type ScanOptions = {
   /** When set with report, POST report to Radar Pro (env UPSHIFT_RADAR_UPLOAD_URL + UPSHIFT_RADAR_TOKEN) */
   uploadUrl?: string;
   uploadToken?: string;
+  /** Package names / globs to leave out (from --exclude); the config's `exclude`/`ignore`/`scan.exclude` are added. */
+  exclude?: string[];
 };
 
 export type OutdatedEntry = {
   name: string;
+  /** Installed version; filled from the lockfile/package.json when node_modules is absent ("" if unknown). */
   current: string;
   wanted: string;
   latest: string;
   type?: string;
+  /** Set when `current` was not reported by the package manager but read from the lockfile or package.json. */
+  currentSource?: CurrentSource;
 };
 
 async function uploadReport(uploadUrl: string, token: string, report: Record<string, unknown>): Promise<void> {
@@ -68,6 +75,7 @@ export async function runScan(options: ScanOptions): Promise<void> {
   const spinner = ora("Scanning dependencies...").start();
   try {
     const ecosystem = detectEcosystem(options.cwd);
+    const excludePatterns = resolveExcludePatterns(options.cwd, "scan", options.exclude ?? []);
 
     if (ecosystem !== "node") {
       let outdated: OutdatedEntry[];
@@ -92,6 +100,9 @@ export async function runScan(options: ScanOptions): Promise<void> {
         outdated = await getGoOutdated(options.cwd);
         label = "go";
       }
+      const filtered = partitionExcluded(outdated, excludePatterns);
+      outdated = filtered.kept;
+      const excluded = filtered.excluded;
       spinner.succeed("Scan complete");
       const reportPayload = options.report
         ? {
@@ -101,6 +112,7 @@ export async function runScan(options: ScanOptions): Promise<void> {
             licenses: licenses ?? undefined,
             diamondConflicts: diamonds?.length ? diamonds : undefined,
             cargoAudit: cargoAudit ?? undefined,
+            excluded: excluded.length ? excluded : undefined,
             cwd: options.cwd,
             timestamp: new Date().toISOString(),
           }
@@ -117,17 +129,22 @@ export async function runScan(options: ScanOptions): Promise<void> {
         if (licenses) out.licenses = licenses;
         if (diamonds?.length) out.diamondConflicts = diamonds;
         if (cargoAudit) out.cargoAudit = cargoAudit;
+        if (excluded.length) out.excluded = excluded;
         process.stdout.write(JSON.stringify(out, null, 2) + "\n");
         return;
       }
       renderHumanOutput(label, outdated, null, licenses);
+      renderExcluded(excluded);
       if (diamonds?.length) renderDiamondConflicts(diamonds);
       if (cargoAudit?.vulnerabilities.length) renderCargoAudit(cargoAudit);
       return;
     }
 
     const packageManager = detectPackageManager(options.cwd);
-    const outdated = await getOutdatedDependencies(packageManager, options.cwd);
+    const { kept: outdated, excluded } = partitionExcluded(
+      await getOutdatedDependencies(packageManager, options.cwd),
+      excludePatterns
+    );
     const vulnerabilities = await getVulnerabilities(packageManager, options.cwd);
 
     let licenses: Record<string, string> | undefined;
@@ -142,6 +159,7 @@ export async function runScan(options: ScanOptions): Promise<void> {
           outdated,
           vulnerabilities,
           licenses: licenses ?? undefined,
+          excluded: excluded.length ? excluded : undefined,
           cwd: options.cwd,
           timestamp: new Date().toISOString(),
         }
@@ -169,11 +187,13 @@ export async function runScan(options: ScanOptions): Promise<void> {
         vulnerabilities,
       };
       if (licenses) out.licenses = licenses;
+      if (excluded.length) out.excluded = excluded;
       process.stdout.write(JSON.stringify(out, null, 2) + "\n");
       return;
     }
 
     renderHumanOutput(packageManager, outdated, vulnerabilities, licenses);
+    renderExcluded(excluded);
   } catch (error) {
     spinner.fail("Scan failed");
     throw error;
@@ -353,7 +373,16 @@ function parseOutdatedJson(
   return entries;
 }
 
+/**
+ * Outdated direct dependencies. In a fresh clone (no node_modules) npm and pnpm omit `current`;
+ * it is filled from the lockfile (or the package.json range) so callers never see `undefined`
+ * and bump kinds (major/minor/patch) are computed against the real version.
+ */
 export async function getOutdatedDependencies(packageManager: PackageManager, cwd: string): Promise<OutdatedEntry[]> {
+  return normalizeOutdated(cwd, await getOutdatedDependenciesRaw(packageManager, cwd));
+}
+
+async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: string): Promise<OutdatedEntry[]> {
   assertPackageJsonParses(cwd);
 
   if (packageManager === "npm") {
@@ -570,6 +599,10 @@ export async function getVulnerabilitySummaryForDirectory(
   }
 }
 
+function renderExcluded(excluded: ExcludedPackage[]): void {
+  if (excluded.length) process.stdout.write(chalk.gray(`\n${formatExcluded(excluded)}\n`));
+}
+
 function renderHumanOutput(
   packageManager: string,
   outdated: OutdatedEntry[],
@@ -583,7 +616,7 @@ function renderHumanOutput(
   } else {
     process.stdout.write(chalk.yellow("Outdated dependencies:\n"));
     for (const entry of outdated) {
-      process.stdout.write(`- ${entry.name}: ${entry.current} -> ${entry.wanted} (latest ${entry.latest})\n`);
+      process.stdout.write(`- ${entry.name}: ${formatCurrent(entry)} -> ${entry.wanted} (latest ${entry.latest})\n`);
     }
   }
 

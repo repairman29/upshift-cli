@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { runPlan } from "../lib/plan.js";
+import { collectExclude } from "../lib/exclude.js";
 
 const PLAN_MODES = ["all", "minor", "patch"] as const;
 type PlanMode = (typeof PLAN_MODES)[number];
@@ -17,10 +18,16 @@ export function planCommand(): Command {
     .option("--json", "Output as JSON", false)
     .option("--mode <mode>", "all | minor | patch", "all")
     .option("--cwd <path>", "Project directory", process.cwd())
+    .option(
+      "--exclude <pattern>",
+      "Leave packages out of the plan (name or glob like @typescript-eslint/*; repeatable or comma-separated)",
+      collectExclude,
+      []
+    )
     .action(async (options) => {
       try {
         const mode = parsePlanMode(options.mode);
-        await runPlan({ cwd: options.cwd, json: options.json, mode });
+        await runPlan({ cwd: options.cwd, json: options.json, mode, exclude: options.exclude });
       } catch (error) {
         console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
         process.exitCode = 1;

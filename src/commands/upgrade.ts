@@ -1,6 +1,8 @@
 import { Command } from "commander";
 import { runUpgrade } from "../lib/upgrade.js";
 import { runBatchUpgrade, batchExitCode } from "../lib/batch-upgrade.js";
+import { collectExclude, configExcludePatterns, matchExclude } from "../lib/exclude.js";
+import { loadConfig } from "../lib/config.js";
 import { validateOrExit, fsPathSchema, packageNameSchema, versionSchema } from "../lib/validate.js";
 
 export function upgradeCommand(): Command {
@@ -21,6 +23,12 @@ export function upgradeCommand(): Command {
       "Batch mode (npm/yarn/pnpm/bun): install and test each package on its own; revert only the ones that fail"
     )
     .option("--report <file>", "Batch mode: write a JSON report of planned, upgraded and failed packages")
+    .option(
+      "--exclude <pattern>",
+      "Batch mode: skip packages (name or glob like @typescript-eslint/*; repeatable or comma-separated). Adds to .upshiftrc.json exclude/ignore",
+      collectExclude,
+      []
+    )
     .addHelpText(
       "after",
       `
@@ -32,7 +40,10 @@ Examples:
   upshift upgrade react                                 # one package, tests + auto-rollback
   upshift upgrade --all-minor --dry-run                 # preview minor/patch upgrades
   upshift upgrade --all-minor --isolate --yes --report upshift-report.json
-                                                        # unattended (CI): keep what passes, report the rest`
+                                                        # unattended (CI): keep what passes, report the rest
+  upshift upgrade --all-minor --yes --exclude typescript,eslint --exclude "@typescript-eslint/*"
+                                                        # leave linters/compilers alone (or list them in
+                                                        # .upshiftrc.json "exclude": [...])`
     )
     .action(async (pkg, options) => {
       validateOrExit(fsPathSchema, options.cwd);
@@ -56,6 +67,7 @@ Examples:
             skipTests: options.skipTests,
             isolate: options.isolate,
             reportPath: options.report,
+            exclude: options.exclude,
           });
           process.exitCode = batchExitCode(report);
         } catch (error) {
@@ -67,8 +79,10 @@ Examples:
       }
 
       // Single package mode
-      if (options.isolate || options.report) {
-        console.error("Error: --isolate and --report only apply to batch mode (--all, --all-minor, --all-patch)");
+      if (options.isolate || options.report || options.exclude.length > 0) {
+        console.error(
+          "Error: --isolate, --report and --exclude only apply to batch mode (--all, --all-minor, --all-patch)"
+        );
         process.exit(1);
       }
       if (!pkg) {
@@ -78,6 +92,14 @@ Examples:
 
       validateOrExit(packageNameSchema, pkg);
       if (options.to) validateOrExit(versionSchema, options.to);
+
+      // Naming a package explicitly wins over the config's exclude list, but say so.
+      const excludedBy = matchExclude(pkg, configExcludePatterns(loadConfig(options.cwd), "upgrade"));
+      if (excludedBy) {
+        console.error(
+          `Warning: ${pkg} matches "${excludedBy}" in your config's exclude/ignore list; upgrading it because you named it explicitly.`
+        );
+      }
 
       try {
         await runUpgrade({
