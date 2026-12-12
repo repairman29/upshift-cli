@@ -68,7 +68,7 @@ upshift plan
 upshift explain eslint --risk --from 8.57.1 --to 9.39.5
 upshift changelog eslint --from 8.57.1 --to 9.39.5 --limit 20
 upshift upgrade eslint --to 9.39.5 --dry-run     # shows the npm command and test command; writes a backup snapshot (README gotcha 3)
-upshift migrate eslint --list                    # no bundled ESLint template: config migration is manual (Step 3)
+upshift migrate eslint --dry-run                 # bundled eslint-8-9 template: prints the manual steps and the pinned 9.39.5 bumps; config migration stays manual (Step 3)
 ```
 
 ## Step 3: write a flat config that runs on both v8.57 and v9
