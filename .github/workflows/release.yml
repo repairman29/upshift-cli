@@ -62,7 +62,10 @@ jobs:
         if: steps.check.outputs.publish == 'true'
         run: |
           npm install -g npm@latest
-          npm publish --access public
+          npm publish --access public || {
+            echo "::error::npm publish failed. An E404/E403 here usually means npm has no Trusted Publisher for this workflow: run 'npx npm@latest trust github upshift-cli --file release.yml --repository ${GITHUB_REPOSITORY} --allow-publish' (or npmjs.com -> upshift-cli -> Settings -> Trusted Publisher)."
+            exit 1
+          }
 
       - name: Tag and create GitHub Release
         if: steps.check.outputs.publish == 'true'
