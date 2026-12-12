@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { isMajorBump } from "../lib/version-bump-kind.js";
+import { computeHealthScore, summarizeVulnerabilityCounts } from "../lib/health-score.js";
+import { writeJson, writeJsonError } from "../lib/json-output.js";
 import ora from "ora";
 import { openUrl } from "../lib/open.js";
 import { runScanForSuggest } from "../lib/scan.js";
@@ -40,69 +41,6 @@ export function radarCommand(): Command {
     });
 }
 
-interface HealthScore {
-  score: number; // 0-100
-  grade: "A" | "B" | "C" | "D" | "F";
-  outdatedCount: number;
-  vulnCount: number;
-  criticalCount: number;
-  majorOutdated: number; // packages with major version gap
-  details: string[];
-}
-
-function computeHealthScore(
-  outdated: Array<{ name: string; current: string; latest: string }>,
-  vulns: { vulnerabilityCount: number; criticalCount: number } | null
-): HealthScore {
-  let score = 100;
-  const details: string[] = [];
-
-  const vulnCount = vulns?.vulnerabilityCount ?? 0;
-  const criticalCount = vulns?.criticalCount ?? 0;
-  const outdatedCount = outdated.length;
-
-  // Count major version gaps (current major < latest major)
-  let majorOutdated = 0;
-  for (const pkg of outdated) {
-    if (isMajorBump(pkg.current, pkg.latest)) {
-      majorOutdated++;
-    }
-  }
-
-  // Deductions
-  if (criticalCount > 0) {
-    const deduct = Math.min(40, criticalCount * 15);
-    score -= deduct;
-    details.push(`-${deduct} pts: ${criticalCount} critical vulnerability${criticalCount !== 1 ? "ies" : "y"}`);
-  }
-  if (vulnCount > criticalCount) {
-    const nonCritical = vulnCount - criticalCount;
-    const deduct = Math.min(20, nonCritical * 5);
-    score -= deduct;
-    details.push(`-${deduct} pts: ${nonCritical} non-critical vulnerability${nonCritical !== 1 ? "ies" : "y"}`);
-  }
-  if (majorOutdated > 0) {
-    const deduct = Math.min(20, majorOutdated * 4);
-    score -= deduct;
-    details.push(`-${deduct} pts: ${majorOutdated} package${majorOutdated !== 1 ? "s" : ""} behind a major version`);
-  }
-  if (outdatedCount > majorOutdated) {
-    const minorOutdated = outdatedCount - majorOutdated;
-    const deduct = Math.min(10, Math.floor(minorOutdated * 0.5));
-    if (deduct > 0) {
-      score -= deduct;
-      details.push(`-${deduct} pts: ${minorOutdated} package${minorOutdated !== 1 ? "s" : ""} on minor/patch updates`);
-    }
-  }
-
-  score = Math.max(0, Math.round(score));
-
-  const grade: HealthScore["grade"] =
-    score >= 90 ? "A" : score >= 75 ? "B" : score >= 60 ? "C" : score >= 40 ? "D" : "F";
-
-  return { score, grade, outdatedCount, vulnCount, criticalCount, majorOutdated, details };
-}
-
 function gradeColor(grade: string): (s: string) => string {
   if (grade === "A") return chalk.green;
   if (grade === "B") return chalk.cyan;
@@ -118,21 +56,18 @@ async function runRadarScore(options: { cwd: string; json?: boolean }) {
     spinner.stop();
 
     if (!data) {
-      console.error(chalk.red("Could not read dependencies. Make sure you're in a Node.js project."));
+      const message = "Could not read dependencies. Make sure you're in a Node.js project.";
+      if (options.json) writeJsonError(message, "NO_DEPENDENCY_DATA");
+      else console.error(chalk.red(message));
       process.exit(1);
     }
 
-    const vulns = data.vulnerabilities
-      ? {
-          vulnerabilityCount: (data.vulnerabilities as any).totalCount ?? 0,
-          criticalCount: (data.vulnerabilities as any).criticalCount ?? 0,
-        }
-      : null;
+    const vulns = summarizeVulnerabilityCounts(data.vulnerabilities);
 
     const result = computeHealthScore(data.outdated, vulns);
 
     if (options.json) {
-      process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+      writeJson(result);
       return;
     }
 
@@ -178,7 +113,8 @@ async function runRadarScore(options: { cwd: string; json?: boolean }) {
     if (result.score < 40) process.exit(1);
   } catch (err) {
     spinner.fail("Score computation failed");
-    console.error(err instanceof Error ? err.message : String(err));
+    if (options.json) writeJsonError(err, "SCORE_FAILED");
+    else console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
 }

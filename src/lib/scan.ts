@@ -3,6 +3,7 @@ import ora from "ora";
 import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
+import { summarizeVulnerabilityCounts } from "./health-score.js";
 import {
   detectEcosystem,
   getPythonOutdated,
@@ -484,22 +485,7 @@ export async function getVulnerabilitySummaryForDirectory(
 ): Promise<{ vulnerabilityCount: number; criticalCount: number }> {
   try {
     const summary = await getVulnerabilities(pm, cwd);
-    if (!summary) {
-      return { vulnerabilityCount: 0, criticalCount: 0 };
-    }
-    const c = summary.counts;
-    const critical = typeof c.critical === "number" ? c.critical : 0;
-    let total = 0;
-    for (const n of Object.values(c)) {
-      if (typeof n === "number") total += n;
-    }
-    if (total === 0 && summary.items.length > 0) {
-      return {
-        vulnerabilityCount: summary.items.length,
-        criticalCount: summary.items.filter((i) => i.severity === "critical").length,
-      };
-    }
-    return { vulnerabilityCount: total, criticalCount: critical };
+    return summarizeVulnerabilityCounts(summary);
   } catch {
     return { vulnerabilityCount: 0, criticalCount: 0 };
   }

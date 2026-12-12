@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import ora from "ora";
-import { existsSync, mkdirSync, readFileSync, copyFileSync, readdirSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
 import semver from "semver";
 import { runCommand } from "./exec.js";
@@ -11,6 +11,10 @@ import { runPythonUpgrade } from "./upgrade-python.js";
 import { runRubyUpgrade } from "./upgrade-ruby.js";
 import { runGoUpgrade } from "./upgrade-go.js";
 import { emitAuditEvent } from "./audit-log.js";
+import { createManifestBackup, latestBackupDir, restoreBackupFiles } from "./backup.js";
+import { installInterruptRollback, type InterruptGuard } from "./interrupt-guard.js";
+import { findLockfileRoot } from "./monorepo.js";
+import { findPeerConflicts, formatPeerConflictHelp, toPeerConflictError, type PeerConflict } from "./peer-deps.js";
 import {
   detectPackageManager,
   installPackage,
@@ -69,8 +73,14 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
   let packageManager: import("./package-manager.js").PackageManager = "npm";
   let currentVersion: string | null = null;
   let targetVersion: string | null = null;
+  // Only ever roll back to the backup taken by *this* run. If we fail before taking one,
+  // nothing has been modified and restoring an older backup would clobber the user's files.
+  let backupDir: string | null = null;
+  let guard: InterruptGuard | null = null;
   try {
-    packageManager = detectPackageManager(options.cwd);
+    // In a workspace package the lockfile (and therefore the package manager) lives at the root.
+    const lockRoot = findLockfileRoot(options.cwd);
+    packageManager = detectPackageManager(lockRoot.lockfile ? lockRoot.dir : options.cwd);
 
     const target = options.toVersion ?? "latest";
     const config = loadConfig(options.cwd);
@@ -130,16 +140,22 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       }
     }
 
-    const backupDir = createBackup(options.cwd, packageManager);
+    const backupFiles = getBackupFileList(options.cwd, packageManager, lockRoot.dir);
+    const peerConflicts = targetVersion
+      ? await preflightPeerConflicts(options.cwd, lockRoot.dir, options.packageName, targetVersion)
+      : [];
 
     if (options.dryRun) {
+      // A dry run must not write anything, including backups.
       spinner.succeed("Dry run complete");
       const addCmd = getAddCommand(packageManager, options.packageName, target === "latest" ? undefined : target);
       process.stdout.write(
         [
           `Package manager: ${packageManager}`,
           `Command: ${addCmd}`,
-          `Backup dir: ${backupDir}`,
+          `Backup dir: ${path.join(options.cwd, ".upshift", "backups")}/<timestamp> (created when applied)`,
+          `Backup files: ${backupFiles.map((f) => path.relative(options.cwd, f) || f).join(", ")}`,
+          `Peer conflicts: ${peerConflicts.length === 0 ? "none detected" : peerConflicts.length}`,
           "Tests: " +
             (customTestCommand
               ? customTestCommand.join(" ")
@@ -148,6 +164,17 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
                 : "not configured"),
         ].join("\n") + "\n"
       );
+      if (peerConflicts.length > 0) {
+        process.stdout.write(
+          chalk.yellow(
+            formatPeerConflictHelp(peerConflicts, {
+              packageManager,
+              packageName: options.packageName,
+              targetVersion,
+            }).join("\n") + "\n"
+          )
+        );
+      }
       if (isMajor) {
         process.stdout.write(
           chalk.gray(
@@ -160,7 +187,38 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       return;
     }
 
-    await installPackage(options.cwd, options.packageName, target === "latest" ? undefined : target, packageManager);
+    if (peerConflicts.length > 0) {
+      spinner.stop();
+      process.stdout.write(
+        chalk.yellow(`Warning: ${options.packageName}@${targetVersion} may conflict with installed peers:\n`) +
+          chalk.yellow(
+            formatPeerConflictHelp(peerConflicts, {
+              packageManager,
+              packageName: options.packageName,
+              targetVersion,
+            }).join("\n") + "\n"
+          )
+      );
+      spinner.start(`Upgrading ${options.packageName}...`);
+    }
+
+    backupDir = createManifestBackup(options.cwd, backupFiles).dir;
+    guard = installInterruptRollback({
+      cwd: options.cwd,
+      backupDir,
+      reinstallHint: `${packageManager} install`,
+    });
+
+    try {
+      await installPackage(options.cwd, options.packageName, target === "latest" ? undefined : target, packageManager);
+    } catch (installError) {
+      const peerError = toPeerConflictError(installError, {
+        packageManager,
+        packageName: options.packageName,
+        targetVersion,
+      });
+      throw peerError ?? installError;
+    }
 
     if (isMajor) {
       process.stdout.write(
@@ -185,7 +243,7 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       } catch {
         spinner.stop();
         process.stdout.write(chalk.red(`Tests failed after upgrading ${options.packageName}.\n`));
-        const rolledBack = await tryRollback(options.cwd, packageManager);
+        const rolledBack = await tryRollback(options.cwd, packageManager, backupDir);
         if (rolledBack) {
           process.stdout.write(
             chalk.green("Rolled back to the previous state (package.json and lockfile restored).\n")
@@ -250,7 +308,9 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
     spinner.succeed("Upgrade complete");
   } catch (error) {
     spinner.fail("Upgrade failed");
-    await tryRollback(options.cwd, packageManager);
+    if (backupDir) {
+      await tryRollback(options.cwd, packageManager, backupDir);
+    }
     reportUpgradeSignal({
       packageName: options.packageName,
       fromVersion: currentVersion ?? undefined,
@@ -259,25 +319,63 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       testsPassed: false,
     }).catch(() => {});
     throw error;
+  } finally {
+    guard?.dispose();
   }
 }
 
-function createBackup(cwd: string, pm: import("./package-manager.js").PackageManager): string {
-  const backupRoot = path.join(cwd, ".upshift", "backups");
-  mkdirSync(backupRoot, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const backupDir = path.join(backupRoot, stamp);
-  mkdirSync(backupDir, { recursive: true });
+/**
+ * Files an install can modify: the package's package.json and lockfile, plus the workspace-root
+ * lockfile when the package lives inside a monorepo. Absent files are tracked too so that a
+ * lockfile created by the install is removed again on rollback.
+ */
+export function getBackupFileList(
+  cwd: string,
+  pm: import("./package-manager.js").PackageManager,
+  lockRootDir: string = cwd
+): string[] {
+  const lockfile = getLockfileName(pm);
+  const files = [path.join(cwd, "package.json"), path.join(cwd, lockfile)];
+  if (path.resolve(lockRootDir) !== path.resolve(cwd)) files.push(path.join(lockRootDir, lockfile));
+  return files;
+}
 
-  const files = ["package.json", getLockfileName(pm)];
-  for (const file of files) {
-    const src = path.join(cwd, file);
-    if (existsSync(src)) {
-      copyFileSync(src, path.join(backupDir, file));
-    }
+async function preflightPeerConflicts(
+  cwd: string,
+  lockRootDir: string,
+  packageName: string,
+  targetVersion: string
+): Promise<PeerConflict[]> {
+  try {
+    const dirs = path.resolve(lockRootDir) === path.resolve(cwd) ? [cwd] : [cwd, lockRootDir];
+    const targetPeers = await getTargetPeerDependencies(packageName, targetVersion, cwd);
+    return findPeerConflicts(dirs, packageName, targetVersion, targetPeers);
+  } catch {
+    // Advisory only: never block an upgrade because the pre-flight check failed.
+    return [];
   }
+}
 
-  return backupDir;
+async function getTargetPeerDependencies(
+  packageName: string,
+  version: string,
+  cwd: string
+): Promise<Record<string, string>> {
+  if (!semver.valid(version)) return {};
+  try {
+    const result = await runCommand(
+      "npm",
+      ["view", `${packageName}@${version}`, "peerDependencies", "--json"],
+      cwd,
+      [0]
+    );
+    const out = result.stdout.trim();
+    if (!out) return {};
+    const parsed = JSON.parse(out) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
 }
 
 function getTestScript(cwd: string): string | null {
@@ -288,22 +386,22 @@ function getTestScript(cwd: string): string | null {
   return pkg.scripts?.test ?? null;
 }
 
-export async function tryRollback(cwd: string, pm: import("./package-manager.js").PackageManager): Promise<boolean> {
-  const backupRoot = path.join(cwd, ".upshift", "backups");
-  if (!existsSync(backupRoot)) return false;
-
-  const entries = readdirSafe(backupRoot).sort().reverse();
-  const latest = entries[0];
-  if (!latest) return false;
+/**
+ * Restore package.json + lockfile(s) from `backupDir` (defaults to the newest backup) and reinstall.
+ * Pass the backup created by the current run whenever possible.
+ */
+export async function tryRollback(
+  cwd: string,
+  pm: import("./package-manager.js").PackageManager,
+  backupDir?: string | null
+): Promise<boolean> {
+  const dir = backupDir ?? latestBackupDir(cwd);
+  if (!dir || !existsSync(dir)) return false;
 
   process.stdout.write(chalk.gray("Rolling back to the previous state...\n"));
-  const backupDir = path.join(backupRoot, latest);
-  const files = ["package.json", getLockfileName(pm)];
-  for (const file of files) {
-    const src = path.join(backupDir, file);
-    if (existsSync(src)) {
-      copyFileSync(src, path.join(cwd, file));
-    }
+  const result = restoreBackupFiles(cwd, dir);
+  for (const s of result.skipped) {
+    process.stdout.write(chalk.red(`Could not restore ${s.path}: ${s.reason}\n`));
   }
 
   try {
@@ -312,14 +410,6 @@ export async function tryRollback(cwd: string, pm: import("./package-manager.js"
     process.stdout.write(chalk.red(`Rollback ${pm} install failed. Please reinstall manually.\n`));
   }
   return true;
-}
-
-function readdirSafe(dir: string): string[] {
-  try {
-    return readdirSync(dir);
-  } catch {
-    return [];
-  }
 }
 
 function getCurrentVersion(cwd: string, packageName: string): string | null {

@@ -4,6 +4,7 @@ import ora from "ora";
 import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
+import { writeJsonError } from "../lib/json-output.js";
 
 export function sbomCommand(): Command {
   return new Command("sbom")
@@ -15,7 +16,8 @@ export function sbomCommand(): Command {
     .option("--json", "Print to stdout instead of writing file")
     .action(async (options) => {
       if (options.format !== "cyclonedx" && options.format !== "spdx") {
-        console.error(chalk.red("Unsupported format. Use: cyclonedx or spdx"));
+        if (options.json) writeJsonError("Unsupported format. Use: cyclonedx or spdx", "UNSUPPORTED_FORMAT");
+        else console.error(chalk.red("Unsupported format. Use: cyclonedx or spdx"));
         process.exit(1);
       }
 
@@ -27,6 +29,7 @@ export function sbomCommand(): Command {
 
         if (!fs.existsSync(pkgPath)) {
           spinner.fail("No package.json found");
+          if (options.json) writeJsonError(`No package.json found in ${cwd}`, "NO_PACKAGE_JSON");
           process.exit(1);
         }
 
@@ -66,7 +69,8 @@ export function sbomCommand(): Command {
         console.log(chalk.gray(`  Project: ${pkg.name ?? path.basename(cwd)} ${pkg.version ?? "?"}`));
       } catch (err) {
         spinner.fail("SBOM generation failed");
-        console.error(err instanceof Error ? err.message : String(err));
+        if (options.json) writeJsonError(err, "SBOM_FAILED");
+        else console.error(err instanceof Error ? err.message : String(err));
         process.exit(1);
       }
     });

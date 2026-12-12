@@ -3,6 +3,7 @@ import chalk from "chalk";
 import { classifyBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
 import { runScanForSuggest } from "../lib/scan.js";
+import { writeJson, writeJsonError } from "../lib/json-output.js";
 
 /** Rough effort in engineer-hours to upgrade one package */
 const UPGRADE_EFFORT = {
@@ -51,12 +52,26 @@ export function debtCommand(): Command {
         const data = await runScanForSuggest(options.cwd);
         spinner.stop();
 
+        const parsedRate = parseFloat(options.hourlyRate);
+        const hourlyRate = Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 150;
+
         if (!data || data.outdated.length === 0) {
+          if (options.json) {
+            // Same schema as the non-empty case so consumers never have to special-case "no debt".
+            writeJson({
+              totalPackages: 0,
+              totalHours: 0,
+              totalCostUsd: 0,
+              hourlyRate,
+              breakdown: { major: 0, minor: 0, patch: 0 },
+              entries: [],
+            });
+            return;
+          }
           console.log(chalk.green("\n  ✔ No upgrade debt — all dependencies current.\n"));
           return;
         }
 
-        const hourlyRate = parseFloat(options.hourlyRate) || 150;
         const entries: DebtEntry[] = [];
 
         for (const pkg of data.outdated) {
@@ -159,7 +174,8 @@ export function debtCommand(): Command {
         console.log("");
       } catch (err) {
         spinner.fail("Debt calculation failed");
-        console.error(err instanceof Error ? err.message : String(err));
+        if (options.json) writeJsonError(err, "DEBT_FAILED");
+        else console.error(err instanceof Error ? err.message : String(err));
         process.exit(1);
       }
     });
