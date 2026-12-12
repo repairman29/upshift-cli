@@ -12,6 +12,7 @@ Templates for major framework/library upgrades. Used by `upshift upgrade` and `u
 - **angular-16-17** - Angular 16 → 17 (`ng update @angular/core@17 @angular/cli@17`; Angular packages can't be bumped one at a time)
 - **typescript-4-5** - TypeScript 4 → 5 (typescript, tslib package bumps)
 - **jest-28-29** - Jest 28 → 29 (jest, jest-environment-jsdom; see upgrade guide for snapshot/API changes)
+- **eslint-8-9** - ESLint 8 → 9 (pinned to 9.39.5 because `eslint@latest` is 10.x; 8.57.1 stepping stone, flat config, @eslint/js)
 - **vite-4-5** - Vite 4 → 5 (vite, @vitejs/plugin-react; Node 18+, ESM config; see official migration guide)
 
 ## Contributing a template
