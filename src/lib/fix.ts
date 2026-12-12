@@ -3,6 +3,7 @@ import ora from "ora";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
 import { glob } from "glob";
+import { filterFilesInsideRoot } from "./safe-path.js";
 import { createTwoFilesPatch } from "diff";
 import { consumeCredit } from "./credits.js";
 import { emitAuditEvent } from "./audit-log.js";
@@ -367,7 +368,12 @@ What code patterns need to change for this upgrade? Include astTransform where a
 
 // ─── File scanning ────────────────────────────────────────────────────────────
 
-async function findSourceFiles(cwd: string): Promise<string[]> {
+/**
+ * Source files eligible for automated fixes. Files whose real location (after
+ * resolving symlinks) is outside `cwd` are excluded so a malicious or careless
+ * symlink in the project can't make `upshift fix --apply` rewrite files elsewhere.
+ */
+export async function findSourceFiles(cwd: string): Promise<string[]> {
   const patterns = ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"];
   const ignorePatterns = ["**/node_modules/**", "**/dist/**", "**/build/**", "**/.next/**", "**/coverage/**"];
   const files: string[] = [];
@@ -377,7 +383,7 @@ async function findSourceFiles(cwd: string): Promise<string[]> {
     files.push(...matches);
   }
 
-  return [...new Set(files)];
+  return filterFilesInsideRoot(cwd, [...new Set(files)]);
 }
 
 async function findAndFixPattern(cwd: string, files: string[], pattern: MigrationPattern): Promise<CodeFix[]> {
