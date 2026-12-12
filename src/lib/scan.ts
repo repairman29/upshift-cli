@@ -317,7 +317,9 @@ function jsonErrorMessage(parsed: unknown): string | null {
   if (!err || typeof err !== "object") return null;
   const e = err as Record<string, unknown>;
   if ("latest" in e || "wanted" in e || "current" in e) return null;
-  const parts = [e.code, e.summary ?? e.message, e.detail].filter((p): p is string => typeof p === "string" && p !== "");
+  const parts = [e.code, e.summary ?? e.message, e.detail].filter(
+    (p): p is string => typeof p === "string" && p !== ""
+  );
   return parts.length ? parts.join(": ") : JSON.stringify(err);
 }
 

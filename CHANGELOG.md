@@ -13,6 +13,7 @@ All notable changes to `upshift-cli` are listed here. Versions follow [semver](h
 - Batch mode exits 1 when any package fails to install or tests fail, and prints the package manager's reason instead of swallowing it.
 - Upgrades keep the declared range style (exact, `~`, `^`) and keep devDependencies in devDependencies. Before, an exact pin `"2.1.1"` became `"^2.1.3"`. This applies to single-package `upgrade` too.
 - `upgrade <pkg> --all` is rejected instead of ignoring `<pkg>`.
+- **`plan` and `suggest` no longer report "No outdated dependencies" when the scan failed.** A malformed package.json (which npm 10 answers with `{}` and exit 0), an `{"error": ...}` payload, or a yarn/pnpm error now fails the scan with the package manager's message, and `plan`/`suggest` exit 1.
 
 ### Added
 

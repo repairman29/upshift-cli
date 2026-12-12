@@ -44,7 +44,10 @@ describe("getOutdatedDependencies: malformed package.json", () => {
 describe("getOutdatedDependencies: npm", () => {
   it("parses outdated entries (exit 1)", async () => {
     run.mockResolvedValue(
-      result(JSON.stringify({ lodash: { current: "4.0.0", wanted: "4.17.21", latest: "4.17.21", type: "dependencies" } }), 1)
+      result(
+        JSON.stringify({ lodash: { current: "4.0.0", wanted: "4.17.21", latest: "4.17.21", type: "dependencies" } }),
+        1
+      )
     );
     await expect(getOutdatedDependencies("npm", dir)).resolves.toEqual([
       { name: "lodash", current: "4.0.0", wanted: "4.17.21", latest: "4.17.21", type: "dependencies" },
@@ -63,7 +66,11 @@ describe("getOutdatedDependencies: npm", () => {
 
   it("throws on an {error: {...}} payload", async () => {
     const stdout = JSON.stringify({
-      error: { code: "EJSONPARSE", summary: "Failed to parse root package.json", detail: "package.json must be actual JSON" },
+      error: {
+        code: "EJSONPARSE",
+        summary: "Failed to parse root package.json",
+        detail: "package.json must be actual JSON",
+      },
     });
     run.mockResolvedValue(result(stdout, 1, "npm error code EJSONPARSE\n"));
     await expect(getOutdatedDependencies("npm", dir)).rejects.toThrow(
@@ -96,7 +103,11 @@ describe("getOutdatedDependencies: npm", () => {
 
   it("keeps entries when exit 1 has stderr noise but packages are listed", async () => {
     run.mockResolvedValue(
-      result(JSON.stringify({ a: { current: "1.0.0", wanted: "1.0.1", latest: "1.0.1" } }), 1, "npm error something odd\n")
+      result(
+        JSON.stringify({ a: { current: "1.0.0", wanted: "1.0.1", latest: "1.0.1" } }),
+        1,
+        "npm error something odd\n"
+      )
     );
     await expect(getOutdatedDependencies("npm", dir)).resolves.toHaveLength(1);
   });
@@ -144,7 +155,12 @@ describe("getOutdatedDependencies: yarn", () => {
 describe("getOutdatedDependencies: pnpm", () => {
   it("parses outdated entries (exit 1)", async () => {
     run.mockResolvedValue(
-      result(JSON.stringify({ lodash: { current: "4.0.0", wanted: "4.17.21", latest: "4.17.21", dependencyType: "dependencies" } }), 1)
+      result(
+        JSON.stringify({
+          lodash: { current: "4.0.0", wanted: "4.17.21", latest: "4.17.21", dependencyType: "dependencies" },
+        }),
+        1
+      )
     );
     await expect(getOutdatedDependencies("pnpm", dir)).resolves.toEqual([
       { name: "lodash", current: "4.0.0", wanted: "4.17.21", latest: "4.17.21", type: "dependencies" },
