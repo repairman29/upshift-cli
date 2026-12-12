@@ -1,10 +1,15 @@
 import chalk from "chalk";
 import ora from "ora";
-import { existsSync } from "fs";
-import path from "path";
 import { runCommand } from "./exec.js";
 import { consumeCredit } from "./credits.js";
-import { type AIProviderConfig, completeAI, formatMissingAIMessage, resolveAIProvider } from "./ai.js";
+import {
+  type AIProviderConfig,
+  completeAI,
+  formatAIProviderError,
+  formatMissingAIMessage,
+  resolveAIProvider,
+} from "./ai.js";
+import { BUN_AUDIT_UNSUPPORTED, resolvePackageManager, type PackageManager } from "./package-manager.js";
 
 export type AuditOptions = {
   cwd: string;
@@ -41,10 +46,12 @@ export async function runAudit(options: AuditOptions): Promise<void> {
   const spinner = ora("Running security audit...").start();
 
   try {
-    const packageManager = detectPackageManager(options.cwd);
+    const packageManager = resolvePackageManager(options.cwd).pm;
 
     if (packageManager !== "npm") {
-      throw new Error("Only npm is supported for audit currently.");
+      throw Object.assign(new Error(unsupportedAuditMessage(packageManager)), {
+        code: "UNSUPPORTED_PACKAGE_MANAGER",
+      });
     }
 
     const result = await runCommand("npm", ["audit", "--json"], options.cwd, [0, 1, 2]);
@@ -76,7 +83,7 @@ export async function runAudit(options: AuditOptions): Promise<void> {
           aiSpinner.succeed("AI analysis complete");
         } catch (err) {
           aiSpinner.fail("AI analysis failed");
-          throw err;
+          throw Object.assign(new Error(formatAIProviderError(provider, err)), { code: "AI_PROVIDER_ERROR" });
         }
       }
     }
@@ -100,13 +107,10 @@ export async function runAudit(options: AuditOptions): Promise<void> {
   }
 }
 
-function detectPackageManager(cwd: string): "npm" | "yarn" | "pnpm" {
-  const pnpmLock = path.join(cwd, "pnpm-lock.yaml");
-  const yarnLock = path.join(cwd, "yarn.lock");
-
-  if (existsSync(pnpmLock)) return "pnpm";
-  if (existsSync(yarnLock)) return "yarn";
-  return "npm";
+/** Why `upshift audit` cannot run for a non-npm project, and what to run instead. */
+export function unsupportedAuditMessage(pm: PackageManager): string {
+  if (pm === "bun") return BUN_AUDIT_UNSUPPORTED;
+  return `\`upshift audit\` supports npm projects only (detected ${pm}). Run \`${pm} audit\` directly, or \`upshift scan\`, which includes ${pm} audit results.`;
 }
 
 const SEVERITIES: ReadonlyArray<Vulnerability["severity"]> = ["info", "low", "moderate", "high", "critical"];

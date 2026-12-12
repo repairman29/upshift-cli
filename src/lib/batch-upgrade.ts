@@ -1,21 +1,21 @@
 import chalk from "chalk";
 import ora from "ora";
-import { existsSync, mkdirSync, readFileSync, copyFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
 import semver from "semver";
 import {
-  detectPackageManager,
+  resolvePackageManager,
   getOutdatedPackages,
   installPackage,
   runTests,
-  getLockfileName,
   reinstallDependencies,
   type PackageManager,
   type OutdatedPackage,
 } from "./package-manager.js";
 import { loadConfig, parseTestCommand } from "./config.js";
 import { assessRisk } from "./explain.js";
-import { tryRollback } from "./upgrade.js";
+import { getBackupFileList, tryRollback } from "./upgrade.js";
+import { createManifestBackup } from "./backup.js";
 import { detectEcosystem } from "./ecosystem.js";
 import { getPythonOutdated, getRubyOutdated, getGoOutdated } from "./ecosystem.js";
 import { runCommand } from "./exec.js";
@@ -29,7 +29,7 @@ export type BatchUpgradeOptions = {
   dryRun?: boolean;
   yes?: boolean;
   skipTests?: boolean;
-  /** npm/yarn/pnpm only: install + test each package on its own; a failure rolls back only that package. */
+  /** Node only (npm/yarn/pnpm/bun): install + test each package on its own; a failure rolls back only that package. */
   isolate?: boolean;
   /** Write a machine-readable JSON report of the run to this path. */
   reportPath?: string;
@@ -97,7 +97,8 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
   const spinner = ora("Scanning for upgradeable dependencies...").start();
 
   try {
-    const packageManager = detectPackageManager(options.cwd);
+    // In a workspace package the lockfile (and so the package manager) lives at the workspace root.
+    const { pm: packageManager, lockRoot } = resolvePackageManager(options.cwd);
     const report = newReport(packageManager, options);
     spinner.text = `Using ${packageManager}...`;
 
@@ -146,14 +147,14 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
 
     if (!(await confirmOrRefuse(options, candidates.length))) return report;
 
-    const backupDir = createBackup(options.cwd, packageManager);
+    const backupDir = createBackup(options.cwd, packageManager, lockRoot);
     process.stdout.write(chalk.gray(`\nBackup created: ${backupDir}\n\n`));
 
     const customTestCommand = parseTestCommand(config.testCommand);
     const hasTests = !options.skipTests && Boolean(customTestCommand || getTestScript(options.cwd));
 
     if (options.isolate) {
-      await upgradeIsolated(options, packageManager, candidates, hasTests, report);
+      await upgradeIsolated(options, packageManager, lockRoot, candidates, hasTests, report);
     } else {
       for (const pkg of candidates) {
         const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
@@ -182,7 +183,7 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
           testSpinner.stop();
           report.tests = "failed";
           process.stdout.write(chalk.red("Tests failed after the batch upgrade.\n"));
-          report.rolledBack = await tryRollback(options.cwd, packageManager);
+          report.rolledBack = await tryRollback(options.cwd, packageManager, backupDir);
           if (report.rolledBack) {
             process.stdout.write(
               chalk.green("Rolled back to the previous state (package.json and lockfile restored).\n")
@@ -214,11 +215,12 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
 async function upgradeIsolated(
   options: BatchUpgradeOptions,
   packageManager: PackageManager,
+  lockRoot: string,
   candidates: UpgradeCandidate[],
   hasTests: boolean,
   report: BatchReport
 ): Promise<void> {
-  const files = ["package.json", getLockfileName(packageManager)].map((f) => path.join(options.cwd, f));
+  const files = getBackupFileList(options.cwd, packageManager, lockRoot);
   let testsRan = false;
 
   for (const pkg of candidates) {
@@ -537,23 +539,12 @@ async function confirmOrRefuse(options: BatchUpgradeOptions, count: number): Pro
   return confirmed;
 }
 
-function createBackup(cwd: string, pm: PackageManager): string {
-  const backupRoot = path.join(cwd, ".upshift", "backups");
-  mkdirSync(backupRoot, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const backupDir = path.join(backupRoot, stamp);
-  mkdirSync(backupDir, { recursive: true });
-
-  // Always backup package.json and the relevant lockfile
-  const files = ["package.json", getLockfileName(pm)];
-  for (const file of files) {
-    const src = path.join(cwd, file);
-    if (existsSync(src)) {
-      copyFileSync(src, path.join(backupDir, file));
-    }
-  }
-
-  return backupDir;
+/**
+ * Back up package.json and every lockfile the package manager may write (including the
+ * workspace-root lockfile for a workspace package) so `upshift rollback` restores all of them.
+ */
+function createBackup(cwd: string, pm: PackageManager, lockRoot: string = cwd): string {
+  return createManifestBackup(cwd, getBackupFileList(cwd, pm, lockRoot)).dir;
 }
 
 function getTestScript(cwd: string): string | null {

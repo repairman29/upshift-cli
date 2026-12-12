@@ -40,6 +40,8 @@ export const RESTORABLE_BASENAMES = new Set([
   "npm-shrinkwrap.json",
   "yarn.lock",
   "pnpm-lock.yaml",
+  "bun.lock",
+  "bun.lockb",
   // Python
   "pyproject.toml",
   "poetry.lock",

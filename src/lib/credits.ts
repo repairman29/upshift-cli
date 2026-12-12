@@ -11,31 +11,34 @@ type CreditState = {
 
 const DEFAULT_CREDITS = 10;
 
+/** Printed to stderr so a `--json` caller's stdout stays a single JSON document. */
 function showOutOfCreditsMessage(needed: number = 1): void {
-  console.log("");
-  console.log(chalk.yellow(`⚠ Not enough hosted AI credits (need ${needed})`));
-  console.log("");
-  console.log("  Using your own API key or local model is 100% free & unmetered:");
-  console.log(
+  console.error("");
+  console.error(chalk.yellow(`⚠ Not enough hosted AI credits (need ${needed})`));
+  console.error("");
+  console.error("  Using your own API key or local model is 100% free & unmetered:");
+  console.error(
     chalk.cyan("  export OPENAI_API_KEY=...") +
       "  (or ANTHROPIC_API_KEY / GEMINI_API_KEY / OPENAI_BASE_URL / OLLAMA_HOST)"
   );
-  console.log("");
-  console.log("  Or get more optional Hosted AI credits:");
-  console.log("");
-  console.log(chalk.cyan("  upshift buy-credits --pack small") + "   → 100 credits for $5");
-  console.log(chalk.cyan("  upshift buy-credits --pack medium") + "  → 300 credits for $12");
-  console.log(chalk.cyan("  upshift buy-credits --pack large") + "   → 1000 credits for $35");
-  console.log("");
-  console.log(chalk.cyan("  upshift subscribe --tier pro") + "       → $12/mo (unlimited Hosted AI; see pricing.json)");
-  console.log(
+  console.error("");
+  console.error("  Or get more optional Hosted AI credits:");
+  console.error("");
+  console.error(chalk.cyan("  upshift buy-credits --pack small") + "   → 100 credits for $5");
+  console.error(chalk.cyan("  upshift buy-credits --pack medium") + "  → 300 credits for $12");
+  console.error(chalk.cyan("  upshift buy-credits --pack large") + "   → 1000 credits for $35");
+  console.error("");
+  console.error(
+    chalk.cyan("  upshift subscribe --tier pro") + "       → $12/mo (unlimited Hosted AI; see pricing.json)"
+  );
+  console.error(
     chalk.cyan("  upshift subscribe --tier team") +
       "      → $39/mo (unlimited Hosted AI, up to 10 seats; see pricing.json)"
   );
-  console.log("");
-  console.log(chalk.dim("  Hosted AI credit costs: explain --ai = 1, audit --ai = 2, fix = 3"));
-  console.log(chalk.dim("  Canonical numbers: see pricing.json"));
-  console.log("");
+  console.error("");
+  console.error(chalk.dim("  Hosted AI credit costs: explain --ai = 1, audit --ai = 2, fix = 3"));
+  console.error(chalk.dim("  Canonical numbers: see pricing.json"));
+  console.error("");
 }
 
 /**
@@ -80,11 +83,11 @@ export async function consumeCredit(action: string, count: number = 1): Promise<
   };
   saveCredits(next);
 
-  // Warn when credits are running low
+  // Warn when credits are running low (stderr: never corrupt --json stdout)
   if (next.balance > 0 && next.balance <= 5) {
-    console.log("");
-    console.log(chalk.yellow(`⚠ ${next.balance} hosted credit${next.balance === 1 ? "" : "s"} remaining`));
-    console.log(
+    console.error("");
+    console.error(chalk.yellow(`⚠ ${next.balance} hosted credit${next.balance === 1 ? "" : "s"} remaining`));
+    console.error(
       chalk.dim(
         "  Tip: BYOK (OPENAI_API_KEY / ANTHROPIC_API_KEY) and local models are free & unmetered, or run: upshift buy-credits --pack small"
       )

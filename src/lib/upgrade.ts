@@ -13,12 +13,11 @@ import { runGoUpgrade } from "./upgrade-go.js";
 import { emitAuditEvent } from "./audit-log.js";
 import { createManifestBackup, latestBackupDir, restoreBackupFiles } from "./backup.js";
 import { installInterruptRollback, type InterruptGuard } from "./interrupt-guard.js";
-import { findLockfileRoot } from "./monorepo.js";
 import { findPeerConflicts, formatPeerConflictHelp, toPeerConflictError, type PeerConflict } from "./peer-deps.js";
 import {
-  detectPackageManager,
+  resolvePackageManager,
   installPackage,
-  getLockfileName,
+  getLockfileNames,
   runTests as runPmTests,
   reinstallDependencies,
   getAddCommand,
@@ -79,8 +78,9 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
   let guard: InterruptGuard | null = null;
   try {
     // In a workspace package the lockfile (and therefore the package manager) lives at the root.
-    const lockRoot = findLockfileRoot(options.cwd);
-    packageManager = detectPackageManager(lockRoot.lockfile ? lockRoot.dir : options.cwd);
+    const resolved = resolvePackageManager(options.cwd);
+    packageManager = resolved.pm;
+    const lockRoot = { dir: resolved.lockRoot };
 
     const target = options.toVersion ?? "latest";
     const config = loadConfig(options.cwd);
@@ -370,9 +370,9 @@ export function getBackupFileList(
   pm: import("./package-manager.js").PackageManager,
   lockRootDir: string = cwd
 ): string[] {
-  const lockfile = getLockfileName(pm);
-  const files = [path.join(cwd, "package.json"), path.join(cwd, lockfile)];
-  if (path.resolve(lockRootDir) !== path.resolve(cwd)) files.push(path.join(lockRootDir, lockfile));
+  const lockfiles = getLockfileNames(pm);
+  const files = [path.join(cwd, "package.json"), ...lockfiles.map((lf) => path.join(cwd, lf))];
+  if (path.resolve(lockRootDir) !== path.resolve(cwd)) files.push(...lockfiles.map((lf) => path.join(lockRootDir, lf)));
   return files;
 }
 

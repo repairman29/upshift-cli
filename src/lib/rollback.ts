@@ -3,10 +3,9 @@ import ora from "ora";
 import { existsSync, readdirSync, rmSync } from "fs";
 import path from "path";
 import { select, confirm } from "@inquirer/prompts";
-import { detectPackageManager, reinstallDependencies } from "./package-manager.js";
+import { reinstallDependencies, resolvePackageManager } from "./package-manager.js";
 import { describeBackupFiles, describeBackupUpgrade, restoreBackupFiles } from "./backup.js";
 import { backupPeerConflicts, findConsistentBackup, formatPeerConflict } from "./rollback-peers.js";
-import { findLockfileRoot } from "./monorepo.js";
 
 export type RollbackOptions = {
   cwd: string;
@@ -265,13 +264,12 @@ async function restoreBackup(cwd: string, backup: BackupInfo): Promise<void> {
     // with a manual next step instead of failing the rollback outright.
     let reinstallError: string | null = null;
     const touchesNode = [...result.restored, ...result.removed].some((f) =>
-      /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(f)
+      /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/.test(f)
     );
     let pmName = "npm";
     if (touchesNode) {
       try {
-        const lockRoot = findLockfileRoot(cwd);
-        const pm = detectPackageManager(lockRoot.lockfile ? lockRoot.dir : cwd);
+        const pm = resolvePackageManager(cwd).pm;
         pmName = pm;
         await reinstallDependencies(cwd, pm);
       } catch (err) {
