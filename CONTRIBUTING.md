@@ -40,12 +40,14 @@ npm run test:unit    # Unit tests (Vitest)
 ```
 
 - **Unit tests:** Pure helpers live next to the code as `src/**/*.test.ts`.
+- **Docs guard:** `src/docs.test.ts` fails if any Markdown file links to a repository other than the public `repairman29/upshift-cli`, has a broken relative link or anchor, or shows an `upshift` command/flag the CLI doesn't have. If you add or rename a command or flag, update README.md in the same PR.
 - **Corpus smoke (optional):** `npm run test:corpus` builds the CLI, shallow-clones the pinned public repos in `tests/corpus/repos.json`, and runs read-only `scan`. Requires network + git.
 
 ## Linting & formatting
 
 ```bash
 npm run lint         # ESLint over src/
+npm run typecheck    # tsc --noEmit
 npm run format:check # Prettier check
 npm run format       # Prettier write
 ```

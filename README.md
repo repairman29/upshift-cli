@@ -1,6 +1,8 @@
 # Upshift
 
 [![npm version](https://img.shields.io/npm/v/upshift-cli.svg)](https://www.npmjs.com/package/upshift-cli)
+[![CI](https://github.com/repairman29/upshift-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/repairman29/upshift-cli/actions/workflows/ci.yml)
+[![Node.js >=20.17](https://img.shields.io/node/v/upshift-cli.svg)](https://www.npmjs.com/package/upshift-cli)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
 **AI-powered dependency upgrades.** Stop reading changelogs. Let AI fix what breaks.
@@ -32,18 +34,33 @@ Upshift **complements** bots you already use; it does not replace org-wide PR au
 
 ## Install
 
+> **Requires Node.js 20.17 or newer** (`node --version`). `upshift doctor` checks this for you.
+
+**Try it with no install** (always runs the latest release):
+
 ```bash
-npm install -g upshift-cli
+npx upshift-cli@latest --help
+npx upshift-cli@latest scan            # run in your project directory
 ```
 
-Or try it without installing: `npx upshift-cli scan`
+**Or install globally** to get the `upshift` command:
 
-Then run:
 ```bash
+npm install -g upshift-cli@latest
 upshift --help
+upshift doctor                         # check Node version, config, and API access
 ```
 
-Requires **Node.js 20.17+**.
+The npm package is `upshift-cli`; the command it installs is `upshift`. Every `upshift …` example below also works as `npx upshift-cli@latest …`.
+
+### Quickstart
+
+```bash
+cd your-project
+npx upshift-cli@latest scan                    # what's outdated or vulnerable
+npx upshift-cli@latest explain react --risk    # what changes if you upgrade
+npx upshift-cli@latest upgrade react --dry-run # preview, then drop --dry-run to apply (tests + auto-rollback)
+```
 
 ### From source (dev)
 
@@ -113,6 +130,41 @@ upshift workspaces                    # Scan monorepo workspaces
 upshift notify --slack https://...    # Send report to Slack
 upshift notify --discord https://...  # Send report to Discord
 ```
+
+### All commands
+
+Run `upshift <command> --help` for every flag. This list is checked against the CLI in tests, so it can't drift.
+
+| Command | What it does |
+|---|---|
+| `upshift scan` | Scan dependencies for updates and vulnerabilities |
+| `upshift explain <package>` | Explain breaking changes for a dependency |
+| `upshift fix <package>` | AI-powered code fixes for breaking changes (3 credits) |
+| `upshift upgrade [package]` | Upgrade one package or a batch, with tests + auto-rollback |
+| `upshift rollback` | Restore a previous state after an upgrade |
+| `upshift audit` | Security audit, optional AI remediation (`--ai`) and `--fix` |
+| `upshift suggest` | Low-risk, high-value upgrade suggestions |
+| `upshift plan` | Ordered multi-step upgrade plan |
+| `upshift migrate [package]` | Apply a migration template (e.g. React 18→19) |
+| `upshift radar` | Dependency health dashboard |
+| `upshift sbom` | Export a CycloneDX SBOM |
+| `upshift badge` | Generate a dependency health badge |
+| `upshift license` | License compliance scan |
+| `upshift debt` | Estimate upgrade debt |
+| `upshift changelog <package>` | Release notes between two versions |
+| `upshift compare <package> <versionA> <versionB>` | Compare two versions of a package |
+| `upshift release` | Generate a CHANGELOG entry from git commits |
+| `upshift pr-description` | PR description for pending dependency upgrades |
+| `upshift schedule` | Generate scheduled dependency-scan workflows |
+| `upshift interactive` | TUI for selecting packages to upgrade |
+| `upshift workspaces` | Scan monorepo workspaces |
+| `upshift notify` | Send scan results to Slack, Discord, or a webhook |
+| `upshift init` | Create a `.upshiftrc.json` config file |
+| `upshift doctor` | Diagnose your environment (Node version, config, API) |
+| `upshift credits` | Show or manage AI credits |
+| `upshift buy-credits` | Buy credit packs |
+| `upshift subscribe` | Start a Pro or Team subscription |
+| `upshift status` | Show subscription tier and credit balance |
 
 ## Human-in-the-loop (oversight)
 
