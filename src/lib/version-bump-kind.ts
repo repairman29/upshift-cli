@@ -9,3 +9,17 @@ export function getUpgradeType(current: string, target: string): "major" | "mino
   if (semver.minor(t) > semver.minor(c)) return "minor";
   return "patch";
 }
+
+/**
+ * Like getUpgradeType, but returns null when either version can't be parsed
+ * (e.g. "git", "linked", "MISSING") instead of assuming a major bump.
+ */
+export function classifyBump(current: string, target: string): "major" | "minor" | "patch" | null {
+  if (!semver.coerce(current) || !semver.coerce(target)) return null;
+  return getUpgradeType(current, target);
+}
+
+/** True only when the target's major version is greater than the current one. */
+export function isMajorBump(current: string, target: string): boolean {
+  return classifyBump(current, target) === "major";
+}

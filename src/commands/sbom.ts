@@ -72,7 +72,37 @@ export function sbomCommand(): Command {
     });
 }
 
-function buildCycloneDxSbom(pkg: any, deps: Record<string, string>, cwd: string): string {
+type ExternalReference = { type: "website" | "vcs" | "issue-tracker"; url: string };
+
+/** Pull a URL out of a package.json field that may be a string or `{ url }`. */
+function fieldUrl(field: unknown): string | undefined {
+  if (typeof field === "string") return field.trim() || undefined;
+  if (field && typeof field === "object" && typeof (field as { url?: unknown }).url === "string") {
+    return (field as { url: string }).url.trim() || undefined;
+  }
+  return undefined;
+}
+
+/**
+ * CycloneDX externalReferences for a dependency: always the npm page, plus `vcs`
+ * (from `repository`) and `issue-tracker` (from `bugs`) when the installed package declares them.
+ */
+export function buildExternalReferences(
+  name: string,
+  installedPkg: { repository?: unknown; bugs?: unknown; [key: string]: unknown } | null
+): ExternalReference[] {
+  const refs: ExternalReference[] = [{ type: "website", url: `https://www.npmjs.com/package/${name}` }];
+
+  const repoUrl = fieldUrl(installedPkg?.repository);
+  if (repoUrl) refs.push({ type: "vcs", url: repoUrl.replace(/^git\+/, "") });
+
+  const bugsUrl = fieldUrl(installedPkg?.bugs);
+  if (bugsUrl) refs.push({ type: "issue-tracker", url: bugsUrl });
+
+  return refs;
+}
+
+export function buildCycloneDxSbom(pkg: any, deps: Record<string, string>, cwd: string): string {
   const serialNumber = `urn:uuid:${crypto.randomUUID()}`;
   const now = new Date().toISOString();
 
@@ -85,9 +115,10 @@ function buildCycloneDxSbom(pkg: any, deps: Record<string, string>, cwd: string)
 
     // Try to read actual installed version from node_modules
     let installedVersion = version;
+    let installedPkg: { version?: string; repository?: unknown; bugs?: unknown } | null = null;
     try {
-      const installedPkg = JSON.parse(fs.readFileSync(path.join(cwd, "node_modules", name, "package.json"), "utf8"));
-      installedVersion = installedPkg.version ?? version;
+      installedPkg = JSON.parse(fs.readFileSync(path.join(cwd, "node_modules", name, "package.json"), "utf8"));
+      installedVersion = installedPkg?.version ?? version;
     } catch {
       // Not installed — use declared version
     }
@@ -100,12 +131,7 @@ function buildCycloneDxSbom(pkg: any, deps: Record<string, string>, cwd: string)
       name,
       version: installedVersion,
       purl,
-      externalReferences: [
-        {
-          type: "website",
-          url: `https://www.npmjs.com/package/${name}`,
-        },
-      ],
+      externalReferences: buildExternalReferences(name, installedPkg),
     };
   });
 

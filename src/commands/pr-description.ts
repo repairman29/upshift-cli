@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
+import { isMajorBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
 import { runScanForSuggest } from "../lib/scan.js";
 
@@ -67,9 +68,7 @@ function buildPRDescription(
   const major: typeof outdated = [];
   const minorPatch: typeof outdated = [];
   for (const pkg of outdated) {
-    const curMajor = parseInt(pkg.current.replace(/[^0-9]/, ""), 10);
-    const latMajor = parseInt(pkg.latest.replace(/[^0-9]/, ""), 10);
-    if (!isNaN(curMajor) && !isNaN(latMajor) && latMajor > curMajor) {
+    if (isMajorBump(pkg.current, pkg.latest)) {
       major.push(pkg);
     } else {
       minorPatch.push(pkg);

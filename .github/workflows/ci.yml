@@ -30,3 +30,6 @@ jobs:
         run: npm run build
       - name: Smoke (--version)
         run: node dist/cli.js --version
+      - name: Smoke (bundled migration templates resolve outside the repo)
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/dist/cli.js" migrate react --list | grep -q "react-18-to-19"

@@ -7,7 +7,7 @@
  */
 import { Command } from "commander";
 import chalk from "chalk";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -34,6 +34,24 @@ const TYPE_LABELS: Record<string, string> = {
   revert: "Reverts",
 };
 
+/**
+ * `git log <from>..<to>` as "hash|||subject" lines. Refs are passed as a single argv entry with no
+ * shell: tag names may legally contain `;`, `$`, `|` and backticks, so interpolating them into a
+ * shell command (as this used to) let a crafted tag run arbitrary commands. Refs starting with "-"
+ * are rejected so they can't be read as git options.
+ */
+export function gitLogRange(cwd: string, fromRef: string, toRef: string): string {
+  for (const ref of [fromRef, toRef]) {
+    if (!ref || ref.startsWith("-")) throw new Error(`Invalid git ref: ${JSON.stringify(ref)}`);
+  }
+  return execFileSync("git", ["log", `${fromRef}..${toRef}`, "--format=%H|||%s"], {
+    cwd,
+    stdio: ["pipe", "pipe", "pipe"],
+  })
+    .toString()
+    .trim();
+}
+
 export function releaseCommand(): Command {
   return new Command("release")
     .description("Generate a CHANGELOG entry from git commits since last tag")
@@ -52,13 +70,19 @@ export function releaseCommand(): Command {
         let fromRef = options.from;
         if (!fromRef) {
           try {
-            fromRef = execSync("git describe --tags --abbrev=0 HEAD^", { cwd, stdio: ["pipe", "pipe", "pipe"] })
+            fromRef = execFileSync("git", ["describe", "--tags", "--abbrev=0", "HEAD^"], {
+              cwd,
+              stdio: ["pipe", "pipe", "pipe"],
+            })
               .toString()
               .trim();
           } catch {
             // No previous tag — use first commit
             try {
-              fromRef = execSync("git rev-list --max-parents=0 HEAD", { cwd, stdio: ["pipe", "pipe", "pipe"] })
+              fromRef = execFileSync("git", ["rev-list", "--max-parents=0", "HEAD"], {
+                cwd,
+                stdio: ["pipe", "pipe", "pipe"],
+              })
                 .toString()
                 .trim();
             } catch {
@@ -80,12 +104,7 @@ export function releaseCommand(): Command {
         }
 
         // Get commits in range
-        const logOutput = execSync(`git log ${fromRef}..${toRef} --format="%H|||%s"`, {
-          cwd,
-          stdio: ["pipe", "pipe", "pipe"],
-        })
-          .toString()
-          .trim();
+        const logOutput = gitLogRange(cwd, fromRef, toRef);
 
         if (!logOutput) {
           console.log(chalk.gray(`No commits found between ${fromRef} and ${toRef}.`));
