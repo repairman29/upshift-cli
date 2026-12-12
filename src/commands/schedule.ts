@@ -22,7 +22,7 @@ function addSharedOptions(cmd: Command): Command {
     .option("--notify-slack", "Include Slack notification step")
     .option("--notify-discord", "Include Discord notification step")
     .option("--branch <branch>", "Branch to scan", "main")
-    .option("--node <version>", "Node.js version", "20")
+    .option("--node <version>", "Node.js version for the workflow (must satisfy >=20.17)", "20")
     .option("--ai", "Include AI-powered scan step (uses 1 credit per run)");
 }
 
@@ -119,7 +119,7 @@ function installSubcommand(): Command {
   return cmd;
 }
 
-interface WorkflowOptions {
+export interface WorkflowOptions {
   cron: string;
   notifySlack?: boolean;
   notifyDiscord?: boolean;
@@ -128,7 +128,53 @@ interface WorkflowOptions {
   ai?: boolean;
 }
 
-function buildWorkflowYaml(options: WorkflowOptions): string {
+/**
+ * Detects npm / yarn / pnpm the same way `upshift scan` does (by lockfile) and makes sure that
+ * package manager is on PATH. Shared verbatim with action.yml (a test keeps them in sync).
+ */
+export const PACKAGE_MANAGER_SETUP_SCRIPT = [
+  "# Match upshift's own lockfile detection: pnpm-lock.yaml > yarn.lock > npm.",
+  "PM=npm",
+  "if [ -f pnpm-lock.yaml ]; then PM=pnpm; elif [ -f yarn.lock ]; then PM=yarn; fi",
+  '# Corepack "packageManager" field, e.g. "pnpm@9.12.0+sha512..." (empty when unset).',
+  'DECLARED=$(node -e \'try { const p = require(require("path").resolve("package.json")); process.stdout.write(String(p.packageManager || "")); } catch {}\')',
+  'DECLARED="${DECLARED%%+*}"',
+  'case "$PM" in',
+  "  pnpm)",
+  '    if [ "${DECLARED%%@*}" = "pnpm" ]; then',
+  '      npm install -g "$DECLARED"',
+  "    elif ! command -v pnpm > /dev/null 2>&1; then",
+  "      npm install -g pnpm",
+  "    fi",
+  "    ;;",
+  "  yarn)",
+  '    YARN_MAJOR=""',
+  '    if [ "${DECLARED%%@*}" = "yarn" ]; then',
+  '      YARN_MAJOR="${DECLARED#yarn@}"',
+  '      YARN_MAJOR="${YARN_MAJOR%%.*}"',
+  "    fi",
+  '    if [ -n "$YARN_MAJOR" ] && [ "$YARN_MAJOR" != "1" ]; then',
+  "      # Yarn Berry (2+) is provisioned by Corepack from the packageManager field.",
+  '      echo "COREPACK_ENABLE_DOWNLOAD_PROMPT=0" >> "$GITHUB_ENV"',
+  "      corepack enable",
+  "    elif ! command -v yarn > /dev/null 2>&1; then",
+  "      npm install -g yarn",
+  "    fi",
+  "    ;;",
+  "esac",
+  'echo "Package manager: $PM${DECLARED:+ ($DECLARED)}"',
+  'echo "package-manager=$PM" >> "$GITHUB_OUTPUT"',
+].join("\n");
+
+function indent(text: string, spaces: number): string {
+  const pad = " ".repeat(spaces);
+  return text
+    .split("\n")
+    .map((line) => (line ? pad + line : line))
+    .join("\n");
+}
+
+export function buildWorkflowYaml(options: WorkflowOptions): string {
   const schedDesc = cronDescription(options.cron);
 
   const notifySlackStep = options.notifySlack
@@ -186,10 +232,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "${options.node}"
-          cache: "npm"
 
       - name: Install Upshift CLI
         run: npm install -g upshift-cli
+
+      - name: Set up package manager (npm / yarn / pnpm)
+        run: |
+${indent(PACKAGE_MANAGER_SETUP_SCRIPT, 10)}
 
       - name: Run Dependency Scan
         env:

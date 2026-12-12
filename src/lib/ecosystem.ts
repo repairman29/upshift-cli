@@ -6,6 +6,7 @@ import chalk from "chalk";
 import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
+import { getUserAgent } from "./version.js";
 
 export type Ecosystem = "node" | "python" | "ruby" | "go" | "rust";
 
@@ -144,7 +145,7 @@ function extractPinnedVersion(specifier: string): string | null {
 async function queryPyPI(name: string): Promise<string | null> {
   try {
     const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`, {
-      headers: { Accept: "application/json", "User-Agent": "upshift-cli/0.5.0" },
+      headers: { Accept: "application/json", "User-Agent": getUserAgent() },
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { info?: { version?: string; name?: string } };
@@ -293,7 +294,7 @@ export async function detectPythonDiamondConflicts(cwd: string): Promise<Diamond
         depsToCheck.map(async ({ name: depName }) => {
           try {
             const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(depName)}/json`, {
-              headers: { Accept: "application/json", "User-Agent": "upshift-cli/0.5.0" },
+              headers: { Accept: "application/json", "User-Agent": getUserAgent() },
             });
             if (!res.ok) return;
             const data = (await res.json()) as {
@@ -432,7 +433,7 @@ async function queryCratesIo(name: string): Promise<string | null> {
     const res = await fetch(`https://crates.io/api/v1/crates/${encodeURIComponent(name)}`, {
       headers: {
         Accept: "application/json",
-        "User-Agent": "upshift-cli/0.5.0 (https://upshiftai.dev)",
+        "User-Agent": getUserAgent(),
       },
     });
     if (!res.ok) return null;
