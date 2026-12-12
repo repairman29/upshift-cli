@@ -60,10 +60,18 @@ export type BackupEntry = {
   stored: string | null;
 };
 
+/** The upgrade a backup was taken before (optional; absent in older backups). */
+export type BackupUpgradeInfo = {
+  package: string;
+  from?: string;
+  to?: string;
+};
+
 export type BackupManifest = {
   version: 1;
   createdAt: string;
   entries: BackupEntry[];
+  upgrade?: BackupUpgradeInfo;
 };
 
 export type RestoreResult = {
@@ -96,7 +104,11 @@ function uniqueStamp(backupRoot: string): string {
  * Snapshot `absFiles` (absolute paths) into a new backup directory under `<cwd>/.upshift/backups`.
  * Files that do not exist are recorded as absent so a restore can delete them.
  */
-export function createManifestBackup(cwd: string, absFiles: string[]): { dir: string; manifest: BackupManifest } {
+export function createManifestBackup(
+  cwd: string,
+  absFiles: string[],
+  upgrade?: BackupUpgradeInfo
+): { dir: string; manifest: BackupManifest } {
   const backupRoot = path.join(cwd, ".upshift", "backups");
   mkdirSync(backupRoot, { recursive: true });
   const dir = path.join(backupRoot, uniqueStamp(backupRoot));
@@ -118,6 +130,7 @@ export function createManifestBackup(cwd: string, absFiles: string[]): { dir: st
   }
 
   const manifest: BackupManifest = { version: 1, createdAt: new Date().toISOString(), entries };
+  if (upgrade) manifest.upgrade = upgrade;
   // Write the manifest last: a backup dir with a manifest is a complete backup.
   writeFileSync(path.join(dir, MANIFEST_NAME), JSON.stringify(manifest, null, 2), "utf8");
   return { dir, manifest };
@@ -133,6 +146,15 @@ export function readManifest(backupDir: string): BackupManifest | null {
     // fall through
   }
   return null;
+}
+
+/** Short label for the upgrade a backup was taken before, e.g. "react 18.3.1 → 19.3.1", or null. */
+export function describeBackupUpgrade(backupDir: string): string | null {
+  const u = readManifest(backupDir)?.upgrade;
+  if (!u?.package) return null;
+  if (u.from && u.to) return `${u.package} ${u.from} → ${u.to}`;
+  if (u.to) return `${u.package} → ${u.to}`;
+  return u.package;
 }
 
 /** Human-facing list of the files a backup covers (manifest paths, or legacy file names). */

@@ -4,7 +4,8 @@ import { existsSync, readdirSync, rmSync } from "fs";
 import path from "path";
 import { select, confirm } from "@inquirer/prompts";
 import { detectPackageManager, reinstallDependencies } from "./package-manager.js";
-import { describeBackupFiles, restoreBackupFiles } from "./backup.js";
+import { describeBackupFiles, describeBackupUpgrade, restoreBackupFiles } from "./backup.js";
+import { backupPeerConflicts, findConsistentBackup, formatPeerConflict } from "./rollback-peers.js";
 import { findLockfileRoot } from "./monorepo.js";
 
 export type RollbackOptions = {
@@ -19,6 +20,8 @@ type BackupInfo = {
   date: Date;
   path: string;
   files: string[];
+  /** The upgrade this backup was taken before, e.g. "react 18.3.1 → 19.3.1" (newer backups only). */
+  upgrade: string | null;
 };
 
 export async function runRollback(options: RollbackOptions): Promise<void> {
@@ -40,10 +43,17 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
   // List mode
   if (!options.interactive && !options.all) {
     // Default: rollback to most recent
-    const latest = backups[0];
+    let latest = backups[0];
 
     if (options.yes) {
-      console.log(chalk.gray(`Restoring latest backup (${formatDate(latest.date)})...`));
+      const target = await choosePeerSafeBackup(backups, 0, { prompt: false });
+      if (target === null) return;
+      latest = backups[target];
+      console.log(
+        chalk.gray(
+          `Restoring ${target === 0 ? "latest " : ""}backup (${formatDate(latest.date)})${undoLabel(backups.slice(0, target + 1))}...`
+        )
+      );
       await restoreBackup(options.cwd, latest);
       return;
     }
@@ -58,7 +68,7 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
     for (let i = 0; i < Math.min(backups.length, 5); i++) {
       const b = backups[i];
       const marker = i === 0 ? chalk.green(" (latest)") : "";
-      console.log(`  ${i + 1}. ${formatDate(b.date)}${marker}`);
+      console.log(`  ${i + 1}. ${formatDate(b.date)}${marker}${b.upgrade ? chalk.gray(` — before ${b.upgrade}`) : ""}`);
       console.log(chalk.gray(`     Files: ${b.files.join(", ")}`));
     }
 
@@ -67,6 +77,13 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
     }
 
     console.log("");
+    if (backupPeerConflicts(latest.path).length > 0) {
+      const target = await choosePeerSafeBackup(backups, 0, { prompt: true });
+      if (target === null) return;
+      await restoreBackup(options.cwd, backups[target]);
+      return;
+    }
+
     const proceed = await confirm({
       message: `Rollback to ${formatDate(latest.date)}?`,
       default: true,
@@ -84,7 +101,7 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
   // Interactive mode - let user choose
   if (options.interactive) {
     const choices = backups.slice(0, 10).map((b, i) => ({
-      name: `${formatDate(b.date)} - ${b.files.join(", ")}`,
+      name: `${formatDate(b.date)}${b.upgrade ? ` (before ${b.upgrade})` : ""} - ${b.files.join(", ")}`,
       value: i,
     }));
 
@@ -93,8 +110,10 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
       choices,
     });
 
-    const backup = backups[selected];
-    await restoreBackup(options.cwd, backup);
+    // The user picked this backup explicitly: offer a consistent one, but restore their pick if they decline.
+    const target = await choosePeerSafeBackup(backups, selected, { prompt: true, fallbackToStart: true });
+    if (target === null) return;
+    await restoreBackup(options.cwd, backups[target]);
     return;
   }
 
@@ -146,8 +165,68 @@ function getBackups(backupRoot: string): BackupInfo[] {
       date: isNaN(date.getTime()) ? new Date() : date,
       path: backupPath,
       files,
+      upgrade: describeBackupUpgrade(backupPath),
     };
   });
+}
+
+/** ", undoing a; b" for the upgrades the given backups (newest first) were taken before. */
+function undoLabel(restoredThrough: BackupInfo[]): string {
+  const upgrades = restoredThrough.map((b) => b.upgrade).filter((u): u is string => Boolean(u));
+  return upgrades.length ? `, undoing ${upgrades.join("; ")}` : "";
+}
+
+/**
+ * Pick the backup to restore, starting from `backups[start]`. If restoring it would leave locked peer
+ * dependencies unsatisfied (e.g. react@19 + react-dom@18 after upgrading the two one at a time), move
+ * to the newest older backup that is consistent, so the rollback undoes the coupled upgrades together.
+ * Returns the index to restore, or null when the user cancels.
+ */
+async function choosePeerSafeBackup(
+  backups: BackupInfo[],
+  start: number,
+  opts: { prompt: boolean; fallbackToStart?: boolean }
+): Promise<number | null> {
+  const conflicts = backupPeerConflicts(backups[start].path);
+  if (conflicts.length === 0) return start;
+
+  const at = backups[start];
+  console.log(
+    chalk.yellow(
+      `\nThe backup from ${formatDate(at.date)}${at.upgrade ? ` (before ${at.upgrade})` : ""} has mismatched peer dependencies, so \`npm install\` would fail after restoring it:`
+    )
+  );
+  for (const c of conflicts) console.log(chalk.yellow(`  - ${formatPeerConflict(c)}`));
+  console.log(
+    chalk.gray("  This happens when peer-coupled packages (e.g. react and react-dom) were upgraded one at a time.")
+  );
+
+  const paths = backups.map((b) => b.path);
+  const consistent = findConsistentBackup(paths, start + 1);
+  if (consistent === null) {
+    console.log(chalk.yellow("  No older backup is consistent either; restoring the selected backup anyway.\n"));
+    return start;
+  }
+
+  const target = backups[consistent];
+  const undone = backups
+    .slice(0, consistent + 1)
+    .map((b) => b.upgrade)
+    .filter((u): u is string => Boolean(u));
+  console.log(
+    chalk.cyan(
+      `  The backup from ${formatDate(target.date)}${target.upgrade ? ` (before ${target.upgrade})` : ""} is consistent.` +
+        (undone.length ? ` Restoring it undoes: ${undone.join("; ")}.` : "")
+    )
+  );
+
+  if (!opts.prompt) return consistent;
+
+  const proceed = await confirm({ message: `Rollback to ${formatDate(target.date)} instead?`, default: true });
+  if (proceed) return consistent;
+  if (opts.fallbackToStart) return start;
+  console.log(chalk.gray("\nCancelled. Run `upshift rollback -i` to pick a specific backup.\n"));
+  return null;
 }
 
 function formatDate(date: Date): string {
@@ -239,7 +318,9 @@ export async function listBackups(cwd: string): Promise<void> {
   console.log(chalk.bold(`\n📦 ${backups.length} backup${backups.length === 1 ? "" : "s"} available:\n`));
 
   for (const backup of backups) {
-    console.log(`  ${chalk.cyan(formatDate(backup.date))}`);
+    console.log(
+      `  ${chalk.cyan(formatDate(backup.date))}${backup.upgrade ? chalk.gray(` — before ${backup.upgrade}`) : ""}`
+    );
     console.log(chalk.gray(`    ${backup.files.join(", ")}`));
     console.log(chalk.gray(`    ${backup.path}`));
     console.log("");

@@ -165,3 +165,45 @@ describe("getBackupFileList", () => {
     ]);
   });
 });
+
+describe("runUpgrade --skip-tests", () => {
+  function setup(): void {
+    writeJson(path.join(root, "package.json"), {
+      name: "app",
+      version: "1.0.0",
+      scripts: { test: "exit 1" },
+      dependencies: { lodash: "4.17.20" },
+    });
+    run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 });
+  }
+  const testRuns = () => (run.mock.calls as unknown as Call[]).filter(([, args]) => args.includes("test"));
+
+  it("does not run the test script when skipTests is set", async () => {
+    setup();
+    await runUpgrade({
+      cwd: root,
+      packageName: "lodash",
+      toVersion: "4.17.21",
+      dryRun: false,
+      yes: true,
+      skipTests: true,
+    });
+    expect(testRuns()).toEqual([]);
+    expect(stdout).toContain("Skipping tests (--skip-tests)");
+    expect(stdout).not.toContain("Running tests...");
+  });
+
+  it("still runs the test script by default", async () => {
+    setup();
+    await runUpgrade({ cwd: root, packageName: "lodash", toVersion: "4.17.21", dryRun: false, yes: true });
+    expect(testRuns().length).toBe(1);
+    expect(stdout).toContain("Running tests...");
+  });
+
+  it("dry run reports tests as skipped and writes no backup", async () => {
+    setup();
+    await runUpgrade({ cwd: root, packageName: "lodash", toVersion: "4.17.21", dryRun: true, skipTests: true });
+    expect(stdout).toContain("Tests: skipped (--skip-tests)");
+    expect(existsSync(path.join(root, ".upshift"))).toBe(false);
+  });
+});
