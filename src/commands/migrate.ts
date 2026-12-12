@@ -11,15 +11,15 @@ import {
 export function migrateCommand(): Command {
   return new Command("migrate")
     .description("Apply a migration template for a package (e.g. React 18→19)")
-    .argument("<package>", "Package name (e.g. react, next)")
+    .argument("[package]", "Package name (e.g. react, next); optional with --list or --submit")
     .option("--template <name>", "Template id (e.g. react-18-19); default: auto-detect from package")
     .option("--template-file <path>", "Path to a custom migration JSON file (overrides --template)")
     .option("--dry-run", "Show what would be changed without modifying files", false)
-    .option("--list", "List available templates for the package")
+    .option("--list", "List available templates (all, or for the given package)")
     .option("--submit", "Submit a local template file to the Upshift community library")
     .option("--submit-file <path>", "Path to the template JSON to submit")
     .option("--cwd <path>", "Project directory", process.cwd())
-    .action(async (pkg, options) => {
+    .action(async (pkg: string | undefined, options) => {
       const cwd = options.cwd ?? process.cwd();
 
       if (options.submit || options.submitFile) {
@@ -30,24 +30,32 @@ export function migrateCommand(): Command {
       if (options.list && !options.templateFile) {
         const templates = listTemplates(pkg);
         if (templates.length === 0) {
-          process.stdout.write(chalk.yellow(`No migration templates found for "${pkg}".\n`));
+          process.stdout.write(chalk.yellow(`No migration templates found${pkg ? ` for "${pkg}"` : ""}.\n`));
           process.stdout.write(
             chalk.gray(
-              "Run `upshift migrate <package>` without --list to see all templates, or use --template-file <path> for a custom template.\n"
+              "Run `upshift migrate --list` to see all templates, or use --template-file <path> for a custom template.\n"
             )
           );
           return;
         }
-        process.stdout.write(chalk.bold(`Templates for ${pkg}:\n\n`));
+        process.stdout.write(chalk.bold(pkg ? `Templates for ${pkg}:\n\n` : "Available migration templates:\n\n"));
         for (const t of templates) {
           process.stdout.write(`  ${chalk.cyan(t.name)} — ${t.description}\n`);
-          process.stdout.write(`    ${t.from} → ${t.to}\n`);
+          process.stdout.write(`    ${pkg ? "" : `${t.package} `}${t.from} → ${t.to}\n`);
           if (t.links?.length) {
             process.stdout.write(`    ${chalk.gray(t.links[0])}\n`);
           }
           process.stdout.write("\n");
         }
         return;
+      }
+
+      if (!pkg && !options.templateFile) {
+        process.stderr.write(chalk.red("error: missing required argument 'package'\n"));
+        process.stderr.write(
+          chalk.gray("Usage: upshift migrate <package>  (or `upshift migrate --list` to see templates)\n")
+        );
+        process.exit(1);
       }
 
       let template: MigrationTemplate | null;
@@ -72,7 +80,7 @@ export function migrateCommand(): Command {
           process.exit(1);
         }
       } else {
-        template = findTemplate(pkg);
+        template = pkg ? findTemplate(pkg) : null;
       }
 
       if (!template) {

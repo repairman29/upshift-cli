@@ -129,7 +129,7 @@ async function runWorkspacesScan(cwd: string, json: boolean): Promise<void> {
 
   console.log(chalk.bold("\n💡 Commands:\n"));
   console.log(chalk.gray("  upshift upgrade --all-minor    Upgrade all workspaces (safe)"));
-  console.log(chalk.gray("  upshift scan --workspace <name>  Scan specific workspace"));
+  console.log(chalk.gray("  upshift scan --cwd <path>     Scan a specific workspace"));
   console.log("");
 }
 
