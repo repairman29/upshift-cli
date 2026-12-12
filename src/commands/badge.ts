@@ -3,6 +3,7 @@ import chalk from "chalk";
 import { isMajorBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
 import { runScanForSuggest, type VulnerabilitySummary } from "../lib/scan.js";
+import { summarizeVulnerabilityCounts } from "../lib/health-score.js";
 import "../lib/color.js";
 
 export const BADGE_STYLES = ["flat", "flat-square", "for-the-badge", "plastic", "social"] as const;
@@ -97,30 +98,17 @@ export function badgeCommand(): Command {
     });
 }
 
-const SEVERITIES = ["info", "low", "moderate", "high", "critical"] as const;
-
 /**
  * Total and critical vulnerability counts from a scan's {@link VulnerabilitySummary}.
- * Sums the per-severity buckets only (npm's audit metadata also carries a `total` key, which must
- * not be added again), ignores non-numeric/negative values, and falls back to counting `items`
- * when the audit reported no per-severity counts.
+ * Thin wrapper over the shared {@link summarizeVulnerabilityCounts} (severity buckets only, so
+ * npm's `total` key is never double-counted; junk values ignored; `items` fallback).
  */
 export function badgeVulnCounts(vulns: VulnerabilitySummary | null | undefined): {
   total: number;
   critical: number;
 } {
-  if (!vulns) return { total: 0, critical: 0 };
-  const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
-  const counts = vulns.counts ?? {};
-  const critical = n(counts.critical);
-  const total = SEVERITIES.reduce((sum, sev) => sum + n(counts[sev]), 0);
-  if (total === 0 && vulns.items?.length) {
-    return {
-      total: vulns.items.length,
-      critical: vulns.items.filter((i) => i.severity === "critical").length,
-    };
-  }
-  return { total: Math.max(total, critical), critical };
+  const { vulnerabilityCount, criticalCount } = summarizeVulnerabilityCounts(vulns);
+  return { total: vulnerabilityCount, critical: criticalCount };
 }
 
 export function computeBadgeScore(

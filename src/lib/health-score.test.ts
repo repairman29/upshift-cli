@@ -11,6 +11,25 @@ describe("summarizeVulnerabilityCounts", () => {
     ).toEqual({ vulnerabilityCount: 4, criticalCount: 1 });
   });
 
+  it("sums only severity keys and never trusts `total` over the buckets", () => {
+    // 1 high + 1 critical: summing Object.values() would report 4.
+    expect(summarizeVulnerabilityCounts({ counts: { high: 1, critical: 1, total: 2 }, items: [] })).toEqual({
+      vulnerabilityCount: 2,
+      criticalCount: 1,
+    });
+    // A stray/inconsistent total (or any unknown key) is ignored.
+    expect(summarizeVulnerabilityCounts({ counts: { low: 1, total: 99, unknown: 7 }, items: [] })).toEqual({
+      vulnerabilityCount: 1,
+      criticalCount: 0,
+    });
+  });
+
+  it("floors fractional counts and ignores Infinity", () => {
+    expect(
+      summarizeVulnerabilityCounts({ counts: { low: 2.7, high: Number.POSITIVE_INFINITY, critical: 1.2 }, items: [] })
+    ).toEqual({ vulnerabilityCount: 3, criticalCount: 1 });
+  });
+
   it("sums severities when there is no total (yarn)", () => {
     expect(summarizeVulnerabilityCounts({ counts: { low: 2, critical: 3 }, items: [] })).toEqual({
       vulnerabilityCount: 5,

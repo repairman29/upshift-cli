@@ -66,6 +66,10 @@ describe("badgeVulnCounts", () => {
     expect(badgeVulnCounts(summary({ low: 1, high: 2, critical: 1, total: 4 }))).toEqual({ total: 4, critical: 1 });
   });
 
+  it("ignores an inconsistent `total` (shared helper with notifications)", () => {
+    expect(badgeVulnCounts(summary({ high: 1, total: 50 }))).toEqual({ total: 1, critical: 0 });
+  });
+
   it("ignores negative / NaN / non-numeric counts", () => {
     const counts = { low: -5, high: Number.NaN, moderate: "3" } as unknown as Record<string, number>;
     expect(badgeVulnCounts(summary(counts))).toEqual({ total: 0, critical: 0 });

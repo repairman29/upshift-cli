@@ -14,23 +14,28 @@ const SEVERITY_KEYS = ["info", "low", "moderate", "high", "critical"] as const;
  * Collapse a package-manager audit summary into totals.
  *
  * npm and pnpm report `metadata.vulnerabilities` with a `total` key alongside the
- * per-severity counts; yarn reports only per-severity counts. Summing every value
- * (the old behaviour) double-counted npm results, and reading `totalCount` (which
- * no package manager emits) silently produced zero.
+ * per-severity counts; yarn reports only per-severity counts. Only the severity
+ * keys (`info`, `low`, `moderate`, `high`, `critical`) are summed: summing every
+ * value (the old behaviour) double-counted npm's `total`, and `total` itself is
+ * never trusted over the buckets. Non-numeric, non-finite and negative values
+ * count as 0; fractional values are floored.
+ *
+ * Shared by notifications (`getVulnerabilitySummaryForDirectory`), `radar`,
+ * `workspaces` and `badge`.
  */
-export function summarizeVulnerabilityCounts(summary: VulnerabilityCountsInput): VulnerabilityTotals {
+export function summarizeVulnerabilityCounts(summary: VulnerabilityCountsInput | undefined): VulnerabilityTotals {
   if (!summary) return { vulnerabilityCount: 0, criticalCount: 0 };
   const c = summary.counts ?? {};
-  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
-  const severitySum = SEVERITY_KEYS.reduce((sum, key) => sum + num(c[key]), 0);
-  let vulnerabilityCount = num(c.total) > 0 ? num(c.total) : severitySum;
+  let vulnerabilityCount = SEVERITY_KEYS.reduce((sum, key) => sum + num(c[key]), 0);
   let criticalCount = num(c.critical);
 
   // Some package managers return advisories but no aggregate counts.
-  if (vulnerabilityCount === 0 && summary.items.length > 0) {
-    vulnerabilityCount = summary.items.length;
-    criticalCount = summary.items.filter((i) => i.severity === "critical").length;
+  const items = summary.items ?? [];
+  if (vulnerabilityCount === 0 && items.length > 0) {
+    vulnerabilityCount = items.length;
+    criticalCount = items.filter((i) => i.severity === "critical").length;
   }
 
   return { vulnerabilityCount, criticalCount: Math.min(criticalCount, vulnerabilityCount) };
