@@ -60,10 +60,10 @@ upshift explain react --risk --from 18.3.1 --to 19.3.1
 upshift changelog react --from 18.3.1 --to 19.3.1 --limit 10
 upshift migrate react --list                         # Verified: shows bundled "react-18-to-19"
 upshift migrate react --template react-18-19 --dry-run
-upshift upgrade react --to 19.3.1 --dry-run          # note: also writes a backup snapshot (README gotcha 3)
+upshift upgrade react --to 19.3.1 --dry-run          # writes nothing (README gotcha 3)
 ```
 
-Optional: `upshift explain react --ai --from 18.3.1 --to 19.3.1` (1 credit).
+Optional: `upshift explain react --ai --from 18.3.1 --to 19.3.1` is free and unmetered with your own API key (OpenAI, Anthropic, Gemini) or a local model; it costs 1 credit only on the optional Hosted AI.
 
 ## Step 3: apply code migrations while still on React 18
 
@@ -78,7 +78,7 @@ upshift migrate react --template react-18-19
 git diff
 ```
 
-**Verified output.** The template is a literal find/replace, so this:
+**Verified output (0.5.8).** The `createRoot` and `hydrateRoot` steps use an AST codemod, so this:
 
 ```jsx
 import ReactDOM from 'react-dom';
@@ -89,22 +89,17 @@ becomes this:
 
 ```jsx
 import ReactDOM from 'react-dom';
-ReactDOM.createRoot(document.getElementById('root')).render(<App />, document.getElementById('root'));
-```
-
-This still runs on React 18, with a deprecation warning, but **throws on React 19** (breaking change 2).
-It also leaves the old container argument behind. Finish it by hand:
-
-```jsx
-import { createRoot } from 'react-dom/client';
+import { createRoot } from "react-dom/client";
 createRoot(document.getElementById('root')).render(<App />);
 ```
 
-Do the same for any `ReactDOM.hydrateRoot(…)` the template produced: import `hydrateRoot` from
-`react-dom/client` and use `hydrateRoot(container, <App />)`.
+`ReactDOM.hydrate(<App />, container)` becomes `hydrateRoot(container, <App />)` with `hydrateRoot`
+imported from `react-dom/client`. Both work on React 18 and 19. Delete the old `react-dom` import if
+nothing else in the file uses it. (v0.5.7 did a literal rewrite to `ReactDOM.createRoot(…)` that throws on
+React 19; if you ran that version, redo this step.)
 
-Its third step only prints `upshift upgrade react-dom --to ^19.0.0`. **Don't copy that command:** the
-`--to` validator rejects `^` (README gotcha 4). Step 4 gives the version to use.
+The template then prints `upshift upgrade react --to 19.3.1` and `upshift upgrade react-dom --to 19.3.1`,
+in that order. Step 4 runs them.
 
 ### 3b. Custom template for other mechanical removals
 
@@ -188,8 +183,8 @@ Each `upgrade` is test-gated. If the `verify` script fails, Upshift prints `Test
 | --- | --- | --- |
 | After any committed step | `git reset --hard <previous-commit> && npm ci` | This always works because every step is a commit. |
 | `upgrade react` failed tests | Nothing to do: Upshift already rolled back | Check with `npm ls react`. |
-| `upgrade react` passed, `upgrade react-dom` failed | `git restore package.json package-lock.json && npm ci` | **Don't** rely on a single `upshift rollback --yes`. It restores the *newest* backup, which is the mismatched pair, and the reinstall fails with `ERESOLVE` (verified). |
-| Both bumps done, need to go back to 18 before committing | `upshift rollback -i` and pick the backup from **before** `upgrade react`, or use `git restore` as above | `-i` needs an interactive terminal. Check `upshift rollback --list` first. |
+| `upgrade react` passed, `upgrade react-dom` failed | `upshift rollback --yes`, or `git restore package.json package-lock.json && npm ci` | Since 0.5.8, rollback sees that the newest backup is the mismatched pair (`react@19 + react-dom@18`) and restores the backup from before `upgrade react` instead (README gotcha 2). v0.5.7 restored the pair and the reinstall failed with `ERESOLVE`. |
+| Both bumps done, need to go back to 18 before committing | `upshift rollback --yes` (0.5.8), or `git restore` as above | **Verified:** it explains the mismatch and restores `react@18.3.1 + react-dom@18.3.1`. With npm lockfiles only; on yarn or pnpm use `upshift rollback -i` and pick the backup from before `upgrade react`. |
 | Source rewrites from `migrate` | `git restore src/` (or `git checkout -- <files>`) | `upshift rollback` never touches source files (README gotcha 1). |
 
 ## Verification checklist

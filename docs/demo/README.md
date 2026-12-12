@@ -53,7 +53,7 @@ behaviour described is what `src/lib/*.ts` does on `main`.
 
 | Shown in the demo                              | Source                                   | Behaviour                                                                                                                                                                                                                                                                                      |
 | ---------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `upshift explain chalk --to 5.3.0`             | `src/commands/explain.ts` → `runExplain` | Reads the current range from `package.json`, finds usages in the code (`Used in your code: yes (1 file(s))`) and flags `Potential breaking changes: major version increase (1)`. Uses `npm view` for metadata. **No credit is used:** `consumeCredit` is only called with `--ai`.              |
+| `upshift explain chalk --to 5.3.0`             | `src/commands/explain.ts` → `runExplain` | Reads the current range from `package.json`, finds usages in the code (`Used in your code: yes (1 file(s))`) and flags `Potential breaking changes: major version increase (1)`. Uses `npm view` for metadata. **No AI call and no credit:** only `--ai` calls a model, and that is free with your own key or a local model. |
 | `upshift upgrade chalk --to 5.3.0 --dry-run`   | `src/commands/upgrade.ts` → `runUpgrade` | Prints the package manager, the exact command (`npm install chalk@5.3.0`), the backup directory and the test command, then exits 0 without installing anything.                                                                                                                                |
 | `upshift upgrade chalk --to 5.3.0 -y`          | same                                     | `-y` skips the major-bump approval prompt. Backs up `package.json` and `package-lock.json` to `.upshift/backups/<timestamp>/`, runs `npm install chalk@5.3.0`, then `npm test`. When tests fail it prints `Tests failed after upgrading chalk.`, restores the backup, reinstalls, and exits 1. |
 | `npm test --silent && grep chalk package.json` | plain npm                                | Shows the project is back on `"chalk": "^4.1.2"` with passing tests.                                                                                                                                                                                                                           |
@@ -68,8 +68,9 @@ behaviour described is what `src/lib/*.ts` does on `main`.
 
 The demo never calls a paid or authenticated endpoint:
 
-- **No `--ai`.** `explain --ai` and `fix` use AI credits; the demo uses
-  neither. The only credit-consuming path (`consumeCredit`) is never reached.
+- **No `--ai`.** The demo never calls a model. (`explain --ai` and `fix` are
+  free and unmetered with your own API key or a local model; only the
+  optional Hosted AI uses credits.)
 - **Upgrade signal stays local.** After an upgrade, `reportUpgradeSignal`
   makes a best-effort POST to `$UPSHIFT_API_URL/api/confidence/signal`
   (default `https://upshiftai.dev`). The tape and `rehearse.sh` set
@@ -83,9 +84,9 @@ The demo never calls a paid or authenticated endpoint:
   `npm view`, which needs the registry.
 
 `--dry-run` is the zero-risk rehearsal mode inside the CLI itself: it prints
-the plan and modifies no project files. (It does still copy the current
-`package.json` and lockfile into a backup snapshot under `.upshift/backups/`, which is why `rollback --list`
-shows two entries in the rehearsal.)
+the plan and writes nothing, not even a backup (since 0.5.8), so
+`rollback --list` in the rehearsal shows only the backup from the real
+upgrade.
 
 The fixture in the repo is never modified. The tape and `rehearse.sh` both
 copy it to a fresh `mktemp -d` directory first; `fixture/.gitignore` ignores
@@ -103,8 +104,9 @@ copy it to a fresh `mktemp -d` directory first; `fixture/.gitignore` ignores
   `api.npmjs.org`. If that host is blocked it reports
   `Low popularity (0 weekly downloads)`, so the demo uses plain `explain`
   rather than `--risk`.
-- **Dry-run tip.** On a major bump, `--dry-run` prints a tip that mentions
-  `docs/upgrade-what-to-test.md`.
+- **Dry-run tip.** On a major bump, `--dry-run` prints a tip that suggests
+  `upshift explain`, `upshift migrate <pkg> --list` and links the migration
+  guides on GitHub.
 
 ## Changing the demo
 

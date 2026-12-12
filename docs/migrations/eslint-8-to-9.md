@@ -67,7 +67,7 @@ git commit -am "chore: eslint 8.57.1"
 upshift plan
 upshift explain eslint --risk --from 8.57.1 --to 9.39.5
 upshift changelog eslint --from 8.57.1 --to 9.39.5 --limit 20
-upshift upgrade eslint --to 9.39.5 --dry-run     # shows the npm command and test command; writes a backup snapshot (README gotcha 3)
+upshift upgrade eslint --to 9.39.5 --dry-run     # shows the npm command and test command; writes nothing (README gotcha 3)
 upshift migrate eslint --dry-run                 # bundled eslint-8-9 template: prints the manual steps and the pinned 9.39.5 bumps; config migration stays manual (Step 3)
 ```
 
@@ -170,7 +170,7 @@ to its flat-config-compatible major. Do them one at a time, each with `upshift u
 | --- | --- | --- |
 | `upgrade eslint` failed tests | Nothing to do: Upshift already rolled back | **Verified**: `package.json` and the lockfile were restored. |
 | v9 installed and committed, but CI breaks | `git revert <bump-commit> && npm ci` | The flat config from Step 3 still works on 8.57.1, so reverting the bump alone is enough. |
-| v9 installed, not committed | `upshift rollback --list`, then `upshift rollback --yes` | Restores the newest backup. Check `--list` first if you ran `--dry-run` since then (README gotcha 3). |
+| v9 installed, not committed | `upshift rollback --list`, then `upshift rollback --yes` | Restores the newest backup, which `--list` shows as taken before the eslint upgrade. |
 | Emergency: keep v9 but use the old config | `ESLINT_USE_FLAT_CONFIG=false npx eslint .` with `.eslintrc.*` restored from git | **Verified**: works on 9.39.5 and prints an `ESLintRCWarning` that support is removed in v10.0.0. Use it only as a short-term bridge. |
 | Config edits (`eslint.config.mjs`, deleted `.eslintrc`) | `git checkout <sha> -- .eslintrc.json .eslintignore eslint.config.mjs` | `upshift rollback` never restores config or source files (README gotcha 1). |
 

@@ -3,7 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import os from "os";
 import path from "path";
 import { runCommand } from "./exec.js";
-import { runUpgrade, getBackupFileList } from "./upgrade.js";
+import {
+  runUpgrade,
+  getBackupFileList,
+  skippedMajors,
+  getNewestInMajor,
+  formatSkippedMajorsWarning,
+  MIGRATION_GUIDES_URL,
+} from "./upgrade.js";
 import { PeerDependencyConflictError } from "./peer-deps.js";
 
 vi.mock("./exec.js", () => ({
@@ -205,5 +212,90 @@ describe("runUpgrade --skip-tests", () => {
     await runUpgrade({ cwd: root, packageName: "lodash", toVersion: "4.17.21", dryRun: true, skipTests: true });
     expect(stdout).toContain("Tests: skipped (--skip-tests)");
     expect(existsSync(path.join(root, ".upshift"))).toBe(false);
+  });
+});
+
+describe("upgrade without --to when latest skips majors", () => {
+  const ESLINT_VERSIONS = ["8.57.0", "8.57.1", "9.0.0", "9.39.5", "10.0.0-rc.1", "10.17.0"];
+
+  function setup(): void {
+    writeJson(path.join(root, "package.json"), {
+      name: "app",
+      version: "1.0.0",
+      devDependencies: { eslint: "^8.57.1" },
+    });
+    run.mockImplementation((async (_cmd: string, args: string[]) => {
+      if (args[0] === "view" && args[2] === "version") return { stdout: "10.17.0\n", stderr: "", exitCode: 0 };
+      if (args[0] === "view" && args[2] === "versions")
+        return { stdout: JSON.stringify(ESLINT_VERSIONS), stderr: "", exitCode: 0 };
+      return { stdout: "", stderr: "", exitCode: 0 };
+    }) as unknown as typeof runCommand);
+  }
+  const versionLookups = () =>
+    (run.mock.calls as unknown as Call[]).filter(([, args]) => args[0] === "view" && args[2] === "versions");
+
+  it("warns that 9.x is skipped and suggests the newest 9.x", async () => {
+    setup();
+    await runUpgrade({ cwd: root, packageName: "eslint", dryRun: true });
+    expect(stdout).toContain("no --to given, so eslint goes to latest (10.17.0) and skips 9.x (current: 8.57.1)");
+    expect(stdout).toContain("upshift upgrade eslint --to 9.39.5");
+    expect(stdout).toContain("upshift migrate eslint --list");
+    expect(existsSync(path.join(root, ".upshift"))).toBe(false);
+  });
+
+  it("stays quiet when --to is given", async () => {
+    setup();
+    await runUpgrade({ cwd: root, packageName: "eslint", toVersion: "9.39.5", dryRun: true });
+    expect(stdout).not.toContain("skips 9.x");
+    expect(versionLookups()).toEqual([]);
+  });
+
+  it("stays quiet for a single-major jump", async () => {
+    writeJson(path.join(root, "package.json"), { name: "app", version: "1.0.0", dependencies: { react: "18.3.1" } });
+    run.mockImplementation((async (_cmd: string, args: string[]) =>
+      args[0] === "view" && args[2] === "version"
+        ? { stdout: "19.3.1", stderr: "", exitCode: 0 }
+        : { stdout: "", stderr: "", exitCode: 0 }) as unknown as typeof runCommand);
+    await runUpgrade({ cwd: root, packageName: "react", dryRun: true });
+    expect(stdout).not.toContain("Warning: no --to given");
+    expect(versionLookups()).toEqual([]);
+  });
+
+  it("major dry-run tip points at real guides, not the missing docs/upgrade-what-to-test.md", async () => {
+    setup();
+    await runUpgrade({ cwd: root, packageName: "eslint", toVersion: "9.39.5", dryRun: true });
+    expect(stdout).not.toContain("upgrade-what-to-test");
+    expect(stdout).toContain(MIGRATION_GUIDES_URL);
+    expect(MIGRATION_GUIDES_URL).toMatch(
+      /^https:\/\/github\.com\/repairman29\/upshift-cli\/tree\/main\/docs\/migrations$/
+    );
+    expect(existsSync(path.join(process.cwd(), "docs", "migrations", "README.md"))).toBe(true);
+  });
+});
+
+describe("skippedMajors / getNewestInMajor / formatSkippedMajorsWarning", () => {
+  it("lists majors strictly between current and target", () => {
+    expect(skippedMajors("8.57.1", "10.17.0")).toEqual([9]);
+    expect(skippedMajors("^3.0.0", "6.1.0")).toEqual([4, 5]);
+    expect(skippedMajors("18.3.1", "19.3.1")).toEqual([]);
+    expect(skippedMajors("1.2.3", "1.9.0")).toEqual([]);
+    expect(skippedMajors("not-a-version", "2.0.0")).toEqual([]);
+  });
+
+  it("picks the newest stable release in a major and tolerates registry errors", async () => {
+    run.mockResolvedValueOnce({
+      stdout: JSON.stringify(["9.0.0", "9.39.5", "9.40.0-beta.1", "10.0.0"]),
+      stderr: "",
+      exitCode: 0,
+    });
+    expect(await getNewestInMajor("eslint", 9, root)).toBe("9.39.5");
+    run.mockResolvedValueOnce({ stdout: '"1.0.0"', stderr: "", exitCode: 0 });
+    expect(await getNewestInMajor("solo", 1, root)).toBe("1.0.0");
+    run.mockRejectedValueOnce(new Error("offline"));
+    expect(await getNewestInMajor("eslint", 9, root)).toBeNull();
+  });
+
+  it("falls back to generic advice when the next-major version is unknown", () => {
+    expect(formatSkippedMajorsWarning("x", "1.0.0", "4.0.0", [2, 3], null)[1]).toContain("exact 2.x version");
   });
 });

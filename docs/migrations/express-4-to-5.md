@@ -9,7 +9,8 @@
 Every `upshift` command and flag below comes from the command definitions in `src/commands/*.ts`. Every
 statement about what Upshift does ("rollback restores X") comes from `src/lib/*.ts`. Both were checked by
 running the built CLI (`node dist/cli.js`, v0.5.7) on a throwaway Express 4.22.3 fixture with Node
-22.23.5 and npm 10.9.9.
+22.23.5 and npm 10.9.9. Upshift behaviour that changed in 0.5.8 is called out where it
+applies (see the [gotchas](./README.md#gotchas-found-in-the-source-read-these-before-your-first-major-upgrade)).
 
 **Verified** means the output was seen on that fixture run. Everything else about Express itself comes
 from the official migration guide linked above.
@@ -78,15 +79,13 @@ upshift migrate express --list                        # Verified: "No migration 
 upshift upgrade express --to 5.3.0 --dry-run          # prints the npm command and the test command
 ```
 
-Optional: `upshift explain express --ai --from 4.22.3 --to 5.3.0` costs 1 credit.
+Optional: `upshift explain express --ai --from 4.22.3 --to 5.3.0` is free and unmetered with your own API key (OpenAI, Anthropic, Gemini) or a local model; it costs 1 credit only on the optional Hosted AI.
 
 Notes:
 
 - `upshift changelog` reads GitHub releases. It wasn't verified here because the sandbox's GitHub API
   access returned 401/403. Set `GITHUB_TOKEN` if you hit rate limits.
-- `upshift upgrade --dry-run` still writes a backup snapshot. `createBackup()` runs before the dry-run
-  check in `src/lib/upgrade.ts`. That's harmless here, but run `upshift rollback --list` before you rely
-  on "the latest backup".
+- `upshift upgrade --dry-run` writes nothing since 0.5.8 (v0.5.7 also saved a backup snapshot).
 - `--to` must be an exact version or one of `latest`, `next`, `beta`, `alpha`, `rc` and `canary`
   (`versionSchema` in `src/lib/validate.ts`). **Verified:** `--to ^5.0.0` is rejected with `Invalid
   version`. The same regex also rejects the `latest-4` tag. Without `--to`, Upshift installs `latest`.
@@ -208,8 +207,8 @@ git commit -am "feat: express 5.3.0"
   `"express": "^5.3.0"`. npm writes a caret range even if you pinned an exact version before, so re-pin
   by hand if your repo requires exact versions.
 
-`--skip-tests` is accepted by the CLI, but `runUpgrade()` doesn't read it for npm, yarn or pnpm
-single-package upgrades, so this bump is always test-gated.
+Don't pass `--skip-tests` here: since 0.5.8 it really does turn off the test gate (and with it the
+automatic rollback).
 
 ## Rollback, step by step
 
