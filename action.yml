@@ -18,6 +18,10 @@ inputs:
     description: "Project directory to scan"
     required: false
     default: "."
+  node-version:
+    description: "Node.js version used to run Upshift (must satisfy >=20.17.0)"
+    required: false
+    default: "20"
   health-score:
     description: "Run upshift radar --score to compute A–F health grade"
     required: false
@@ -55,19 +59,60 @@ outputs:
   health-grade:
     description: "Letter health grade (A–F)"
     value: ${{ steps.radar.outputs.health-grade }}
+  package-manager:
+    description: "Package manager detected in working-directory (npm | yarn | pnpm)"
+    value: ${{ steps.pm.outputs.package-manager }}
 
 runs:
   using: "composite"
   steps:
     - name: Setup Node.js
       uses: actions/setup-node@v4
+      # No `cache: npm` here: setup-node fails outright when the repo has no
+      # package-lock.json (yarn and pnpm projects), and the CLI is installed globally anyway.
       with:
-        node-version: "20"
-        cache: "npm"
+        node-version: ${{ inputs.node-version }}
 
     - name: Install Upshift CLI
       shell: bash
       run: npm install -g upshift-cli
+
+    - name: Set up package manager (npm / yarn / pnpm)
+      id: pm
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        # Match upshift's own lockfile detection: pnpm-lock.yaml > yarn.lock > npm.
+        PM=npm
+        if [ -f pnpm-lock.yaml ]; then PM=pnpm; elif [ -f yarn.lock ]; then PM=yarn; fi
+        # Corepack "packageManager" field, e.g. "pnpm@9.12.0+sha512..." (empty when unset).
+        DECLARED=$(node -e 'try { const p = require(require("path").resolve("package.json")); process.stdout.write(String(p.packageManager || "")); } catch {}')
+        DECLARED="${DECLARED%%+*}"
+        case "$PM" in
+          pnpm)
+            if [ "${DECLARED%%@*}" = "pnpm" ]; then
+              npm install -g "$DECLARED"
+            elif ! command -v pnpm > /dev/null 2>&1; then
+              npm install -g pnpm
+            fi
+            ;;
+          yarn)
+            YARN_MAJOR=""
+            if [ "${DECLARED%%@*}" = "yarn" ]; then
+              YARN_MAJOR="${DECLARED#yarn@}"
+              YARN_MAJOR="${YARN_MAJOR%%.*}"
+            fi
+            if [ -n "$YARN_MAJOR" ] && [ "$YARN_MAJOR" != "1" ]; then
+              # Yarn Berry (2+) is provisioned by Corepack from the packageManager field.
+              echo "COREPACK_ENABLE_DOWNLOAD_PROMPT=0" >> "$GITHUB_ENV"
+              corepack enable
+            elif ! command -v yarn > /dev/null 2>&1; then
+              npm install -g yarn
+            fi
+            ;;
+        esac
+        echo "Package manager: $PM${DECLARED:+ ($DECLARED)}"
+        echo "package-manager=$PM" >> "$GITHUB_OUTPUT"
 
     - name: Run dependency scan
       id: scan
@@ -77,8 +122,16 @@ runs:
         UPSHIFT_API_TOKEN: ${{ inputs.upshift-token }}
       run: |
         set +e
-        upshift scan --json > /tmp/upshift-scan.json 2>&1
+        # Keep stderr out of the JSON report: warnings there would make jq fail and
+        # silently zero every count (which would also bypass fail-on).
+        upshift scan --json > /tmp/upshift-scan.json 2> /tmp/upshift-scan.err
+        SCAN_EXIT=$?
         set -e
+        cat /tmp/upshift-scan.err >&2 || true
+        if ! jq -e . /tmp/upshift-scan.json > /dev/null 2>&1; then
+          echo "::error::upshift scan did not produce a JSON report (exit ${SCAN_EXIT})."
+          exit 1
+        fi
 
         OUTDATED=$(jq '.outdated | length // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
         VULNS=$(jq '.vulnerabilities.items | length // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
