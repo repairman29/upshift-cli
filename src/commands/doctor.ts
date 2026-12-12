@@ -8,6 +8,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { execSync } from "child_process";
 import { describeSecret } from "../lib/redact.js";
+import { resolveAIProvider } from "../lib/ai.js";
 import * as fs from "fs";
 import * as path from "path";
 import semver from "semver";
@@ -74,15 +75,34 @@ export function doctorCommand(): Command {
         checks.push({ name: "Git", status: "warn", detail: "Not found — rollback features require git" });
       }
 
-      // 5. API token
+      // 5. AI provider (BYOK / local / Hosted AI)
+      const aiProvider = resolveAIProvider();
+      if (aiProvider) {
+        checks.push({
+          name: "AI provider",
+          status: "ok",
+          detail: aiProvider.metered
+            ? `${aiProvider.label} (${aiProvider.model}) — metered`
+            : `${aiProvider.label} (${aiProvider.model}) — free & unmetered`,
+        });
+      } else {
+        checks.push({
+          name: "AI provider",
+          status: "info",
+          detail:
+            "Not configured — set OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, or OPENAI_BASE_URL/OLLAMA_HOST (free & unmetered)",
+        });
+      }
+
+      // 6. API token (optional — for Hosted AI, org credits, Radar)
       const apiToken = process.env.UPSHIFT_API_TOKEN;
       checks.push({
         name: "UPSHIFT_API_TOKEN",
         status: apiToken ? "ok" : "info",
-        detail: apiToken ? describeSecret(apiToken) : "Not set — needed for AI features and org credits",
+        detail: apiToken ? describeSecret(apiToken) : "Not set — optional (for Hosted AI, org credits, and Radar)",
       });
 
-      // 6. Upshift API reachability
+      // 7. Upshift API reachability
       const apiBase = process.env.UPSHIFT_API_URL || "https://upshiftai.dev";
       try {
         const res = await fetch(`${apiBase}/api/health`, {
@@ -97,7 +117,7 @@ export function doctorCommand(): Command {
         checks.push({
           name: "API reachability",
           status: "warn",
-          detail: `Could not reach ${apiBase} — AI features unavailable`,
+          detail: `Could not reach ${apiBase} — optional Hosted AI / confidence hints unavailable (BYOK & local AI unaffected)`,
         });
       }
 

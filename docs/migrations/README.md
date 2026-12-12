@@ -30,12 +30,12 @@ frameworks themselves link to their official upgrade guides.
 | `upshift scan` | Lists outdated or vulnerable dependencies. | `src/commands/scan.ts` |
 | `upshift plan [--mode all\|minor\|patch] [--json]` | Puts pending upgrades in a recommended order, with a risk level for each. | `src/commands/plan.ts` |
 | `upshift explain <pkg> --risk --from <v> --to <v>` | Rates the risk as low, medium or high and lists the reasons. Free. | `src/commands/explain.ts` |
-| `upshift explain <pkg> --ai` | AI analysis of breaking changes. **Costs 1 credit.** | `src/commands/explain.ts` |
+| `upshift explain <pkg> --ai` | AI analysis of breaking changes. Free & unmetered with your own API key or local model (1 credit on optional Hosted AI). | `src/commands/explain.ts` |
 | `upshift changelog <pkg> --from <v> --to <v> [--limit n]` | Fetches GitHub release notes between two versions. | `src/commands/changelog.ts` |
 | `upshift upgrade <pkg> --to <version> [-y] [--dry-run] [--cwd <path>]` | Backs up `package.json` and the lockfile, installs the new version, runs your tests and **rolls back automatically if they fail**. | `src/lib/upgrade.ts` |
 | `upshift migrate <pkg> [--template <id> \| --template-file <path>] [--dry-run] [--list]` | Literal find/replace across `.js .ts .jsx .tsx .mjs .cjs` files, plus a printout of the package bumps the template expects. | `src/lib/migrate.ts` |
 | `upshift rollback --yes` / `upshift rollback -i` / `upshift rollback --list` | Restores `package.json` and the lockfile from `.upshift/backups/<timestamp>/`, then reinstalls. | `src/lib/rollback.ts` |
-| `upshift fix <pkg> [--dry-run] [-y]` | AI-suggested code edits. **Costs 3 credits.** Has no `--cwd` option, so run it from the project root. | `src/commands/fix.ts` |
+| `upshift fix <pkg> [--dry-run] [-y]` | AI-suggested code edits. Free & unmetered with your own API key or local model (3 credits on optional Hosted AI). Has no `--cwd` option, so run it from the project root. | `src/commands/fix.ts` |
 
 ## The protocol all three guides use
 

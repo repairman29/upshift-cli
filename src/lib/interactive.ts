@@ -122,7 +122,7 @@ export async function runInteractive(options: InteractiveOptions): Promise<void>
 
     // Ask about AI analysis
     const useAI = await confirm({
-      message: "Run AI analysis for major upgrades? (costs 1 credit each)",
+      message: "Run AI analysis for major upgrades? (free with your own API key or local model)",
       default: false,
     });
 

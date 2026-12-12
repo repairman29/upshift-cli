@@ -7,7 +7,7 @@ branding:
 
 inputs:
   upshift-token:
-    description: "Upshift API token (required for AI features and credits)"
+    description: "Optional Upshift API token (for Hosted AI, org credits, and Radar; BYOK & local AI are free)"
     required: false
     default: ""
   github-token:
@@ -243,7 +243,7 @@ runs:
           const hasToken = Boolean('${{ inputs.upshift-token }}');
           if (!hasToken && (outdated > 0 || vulns > 0)) {
             body += `---\n`;
-            body += `💡 **Get AI explanations and automatic code fixes** - [Upshift Pro](https://upshiftai.dev/pricing) ($12/mo)\n\n`;
+            body += `💡 **Get AI explanations and automatic code fixes** — free & unmetered with your own API key (\`OPENAI_API_KEY\` / \`ANTHROPIC_API_KEY\`) or local model, or use optional [Hosted AI](https://upshiftai.dev/pricing)\n\n`;
           }
 
           body += `*[Upshift](https://upshiftai.dev) · [Docs](https://upshiftai.dev/docs/github-action)*`;

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
 import os from "os";
 import chalk from "chalk";
+import { isUnmeteredBYOK } from "./ai.js";
 
 type CreditState = {
   balance: number;
@@ -12,37 +13,40 @@ const DEFAULT_CREDITS = 10;
 
 function showOutOfCreditsMessage(needed: number = 1): void {
   console.log("");
-  console.log(chalk.yellow(`⚠ Not enough credits (need ${needed})`));
+  console.log(chalk.yellow(`⚠ Not enough hosted AI credits (need ${needed})`));
   console.log("");
-  console.log("  AI features require credits. Get more:");
+  console.log("  Using your own API key or local model is 100% free & unmetered:");
+  console.log(
+    chalk.cyan("  export OPENAI_API_KEY=...") +
+      "  (or ANTHROPIC_API_KEY / GEMINI_API_KEY / OPENAI_BASE_URL / OLLAMA_HOST)"
+  );
+  console.log("");
+  console.log("  Or get more optional Hosted AI credits:");
   console.log("");
   console.log(chalk.cyan("  upshift buy-credits --pack small") + "   → 100 credits for $5");
   console.log(chalk.cyan("  upshift buy-credits --pack medium") + "  → 300 credits for $12");
   console.log(chalk.cyan("  upshift buy-credits --pack large") + "   → 1000 credits for $35");
   console.log("");
-  console.log(chalk.cyan("  upshift subscribe --tier pro") + "       → $12/mo (unlimited AI; see pricing.json)");
+  console.log(chalk.cyan("  upshift subscribe --tier pro") + "       → $12/mo (unlimited Hosted AI; see pricing.json)");
   console.log(
-    chalk.cyan("  upshift subscribe --tier team") + "      → $39/mo (unlimited AI, up to 10 seats; see pricing.json)"
+    chalk.cyan("  upshift subscribe --tier team") +
+      "      → $39/mo (unlimited Hosted AI, up to 10 seats; see pricing.json)"
   );
   console.log("");
-  console.log(chalk.dim("  Credit costs: explain --ai = 1, fix = 3"));
-  console.log(chalk.dim("  Canonical numbers: see pricing.json in the upshift repo"));
+  console.log(chalk.dim("  Hosted AI credit costs: explain --ai = 1, audit --ai = 2, fix = 3"));
+  console.log(chalk.dim("  Canonical numbers: see pricing.json"));
   console.log("");
-}
-
-function envTruthy(name: string): boolean {
-  const v = process.env[name]?.trim().toLowerCase();
-  return v === "1" || v === "true" || v === "yes";
 }
 
 /**
- * Custom OPENAI_BASE_URL (LM Studio, Ollama, etc.) no longer skips credits by default.
- * Set UPSHIFT_SKIP_CREDITS_FOR_LOCAL_LLM=1 to restore the old behavior (honor-system opt-in).
+ * Consume hosted credits for optional Upshift Hosted AI.
+ *
+ * Bring-your-own API key (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY,
+ * custom OPENAI_BASE_URL) and local models (Ollama, LM Studio, etc.) are 100%
+ * free and unmetered — no credits are checked, deducted, or sent to billing.
  */
 export async function consumeCredit(action: string, count: number = 1): Promise<void> {
-  const baseURL = process.env.OPENAI_BASE_URL?.trim();
-  const isNonHostedOpenAI = Boolean(baseURL && !baseURL.includes("api.openai.com"));
-  if (isNonHostedOpenAI && envTruthy("UPSHIFT_SKIP_CREDITS_FOR_LOCAL_LLM")) {
+  if (isUnmeteredBYOK()) {
     return;
   }
 
@@ -63,7 +67,7 @@ export async function consumeCredit(action: string, count: number = 1): Promise<
     if (ok) return;
   }
 
-  // Local fallback
+  // Local fallback (only reached for metered hosted-AI flows without a remote billing endpoint)
   const state = loadCredits();
   if (state.balance < count) {
     showOutOfCreditsMessage(count);
@@ -79,8 +83,12 @@ export async function consumeCredit(action: string, count: number = 1): Promise<
   // Warn when credits are running low
   if (next.balance > 0 && next.balance <= 5) {
     console.log("");
-    console.log(chalk.yellow(`⚠ ${next.balance} credit${next.balance === 1 ? "" : "s"} remaining`));
-    console.log(chalk.dim("  Run: upshift buy-credits --pack small"));
+    console.log(chalk.yellow(`⚠ ${next.balance} hosted credit${next.balance === 1 ? "" : "s"} remaining`));
+    console.log(
+      chalk.dim(
+        "  Tip: BYOK (OPENAI_API_KEY / ANTHROPIC_API_KEY) and local models are free & unmetered, or run: upshift buy-credits --pack small"
+      )
+    );
   }
 }
 

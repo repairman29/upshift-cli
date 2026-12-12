@@ -85,8 +85,8 @@ above do not affect them.
 | `scan`, `explain`, `upgrade` and similar              | npm / PyPI / RubyGems / crates.io registries, GitHub | Package names (to look up versions, changelogs, releases)       |
 | `suggest`, `compare`                                  | `upshiftai.dev/api/confidence`                       | Package name and the two versions being compared                |
 | `doctor`                                              | `upshiftai.dev/api/health`                           | Nothing (reachability check)                                    |
-| `explain --ai`, `fix` (opt-in, needs an API key)      | Your AI provider (`OPENAI_BASE_URL`, default OpenAI) | Package name, versions and its public changelog. No source code |
-| Credits, `subscribe`, `buy-credits` (when configured) | upshiftai.dev billing endpoints                      | Your API token, the command name, credit count                  |
+| `explain --ai`, `fix`, `audit --ai` (opt-in)          | Your AI provider (OpenAI, Anthropic, Gemini, local `OPENAI_BASE_URL` / `OLLAMA_HOST`, or optional Hosted AI) | Package name, versions, and public changelog / audit summary. No source code |
+| Optional Hosted AI credits, `subscribe`, `buy-credits` (when configured) | upshiftai.dev billing endpoints                      | Your API token, the command name, credit count                  |
 | `scan --org`, `UPSHIFT_ORG`                           | upshiftai.dev credits endpoint                       | Org ID, command name, credit count                              |
 | Radar Pro upload (`UPSHIFT_RADAR_UPLOAD_URL`)         | The URL you set                                      | The dependency scan report                                      |
 | Audit log (`UPSHIFT_AUDIT_URL`)                       | The URL you set                                      | Event type, package name, versions, outcome                     |

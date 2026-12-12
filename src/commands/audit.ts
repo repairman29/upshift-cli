@@ -4,7 +4,7 @@ import { runAudit } from "../lib/audit.js";
 export function auditCommand(): Command {
   return new Command("audit")
     .description("Security audit with AI-powered remediation")
-    .option("--ai", "Get AI-powered remediation plan (costs 2 credits)")
+    .option("--ai", "Get AI-powered remediation plan (free with your own key/local model; 2 credits on Hosted AI)")
     .option("--fix", "Auto-fix vulnerabilities where possible")
     .option("--json", "Output results as JSON")
     .option("--cwd <path>", "Project directory", process.cwd())

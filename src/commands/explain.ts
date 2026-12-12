@@ -9,7 +9,7 @@ export function explainCommand(): Command {
     .option("--json", "Output as JSON")
     .option("--risk", "Show risk assessment (low/medium/high)")
     .option("--changelog", "Fetch and show changelog from GitHub")
-    .option("--ai", "Use AI for deep analysis (costs 1 credit)")
+    .option("--ai", "Use AI for deep analysis (free with your own key/local model; 1 credit on Hosted AI)")
     .option("--from <version>", "Current version")
     .option("--to <version>", "Target version")
     .option("--cwd <path>", "Project directory", process.cwd())

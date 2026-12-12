@@ -6,6 +6,7 @@ import { glob } from "glob";
 import { filterFilesInsideRoot } from "./safe-path.js";
 import { createTwoFilesPatch } from "diff";
 import { consumeCredit } from "./credits.js";
+import { type AIProviderConfig, completeAI, formatMissingAIMessage, resolveAIProvider } from "./ai.js";
 import { emitAuditEvent } from "./audit-log.js";
 import { type ASTTransform, canHandleWithAST, applyASTTransform } from "./codemod.js";
 
@@ -50,7 +51,11 @@ export type FixResult = {
 };
 
 export async function runFix(options: FixOptions): Promise<void> {
-  await consumeCredit("fix", 3);
+  // Check AI provider configuration BEFORE doing any work or deducting hosted credits.
+  const provider = resolveAIProvider();
+  if (!provider) {
+    throw new Error(formatMissingAIMessage("fixes"));
+  }
 
   const mode = options.mode ?? "auto";
   const spinner = ora(`Analyzing ${options.packageName} upgrade...`).start();
@@ -60,7 +65,7 @@ export async function runFix(options: FixOptions): Promise<void> {
     const targetVersion = options.toVersion ?? (await getLatestVersion(options.cwd, options.packageName));
 
     spinner.text = "Getting AI migration analysis...";
-    const patterns = await getAIPatterns(options.packageName, currentVersion, targetVersion);
+    const patterns = await getAIPatterns(options.packageName, currentVersion, targetVersion, provider);
 
     if (patterns.length === 0) {
       spinner.succeed("No code changes needed for this upgrade");
@@ -289,21 +294,13 @@ type MigrationPattern = {
 async function getAIPatterns(
   packageName: string,
   fromVersion: string | undefined,
-  toVersion: string
+  toVersion: string,
+  provider: AIProviderConfig
 ): Promise<MigrationPattern[]> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  const baseURL = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
-  const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
-
-  if (!apiKey && baseURL.includes("openai.com")) {
-    throw new Error(
-      "OPENAI_API_KEY not configured. Set it to enable AI-powered fixes.\n" +
-        "Or use a local model: set OPENAI_BASE_URL=http://127.0.0.1:1234/v1 and OPENAI_MODEL=qwen/qwen3-14b"
-    );
+  // Only Upshift's optional Hosted AI backend is metered; BYOK & local models are free & unmetered.
+  if (provider.metered) {
+    await consumeCredit("fix", 3);
   }
-
-  const { default: OpenAI } = await import("openai");
-  const openai = new OpenAI({ apiKey: apiKey || "dummy", baseURL });
 
   const systemPrompt = `You are an expert at npm package migrations. Given a package upgrade, identify specific code patterns that need to change.
 
@@ -343,17 +340,12 @@ To version: ${toVersion}
 
 What code patterns need to change for this upgrade? Include astTransform where applicable.`;
 
-  const response = await openai.chat.completions.create({
-    model,
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userPrompt },
-    ],
-    max_tokens: 2000,
+  const content = await completeAI(provider, {
+    systemPrompt,
+    userPrompt,
+    maxTokens: 2000,
     temperature: 0.2,
   });
-
-  const content = response.choices[0]?.message?.content?.trim();
   if (!content) return [];
 
   try {
