@@ -29,6 +29,7 @@ import { compareCommand } from "./commands/compare.js";
 import { migrateCommand } from "./commands/migrate.js";
 import { prDescriptionCommand } from "./commands/pr-description.js";
 import { scheduleCommand } from "./commands/schedule.js";
+import { runCli } from "./lib/run-cli.js";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json");
@@ -78,4 +79,4 @@ program.addCommand(buyCreditsCommand());
 program.addCommand(subscribeCommand());
 program.addCommand(statusCommand());
 
-program.parse(process.argv);
+void runCli(program, process.argv);
