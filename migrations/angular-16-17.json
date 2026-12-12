@@ -6,19 +6,12 @@
   "package": "@angular/core",
   "steps": [
     {
-      "id": "angular-core",
-      "description": "Upgrade @angular/core to 17.x",
-      "package": "@angular/core",
-      "version": "^17.0.0"
-    },
-    {
-      "id": "angular-cli",
-      "description": "Upgrade @angular/cli to 17.x",
-      "package": "@angular/cli",
-      "version": "^17.0.0"
+      "id": "ng-update",
+      "description": "Run: ng update @angular/core@17 @angular/cli@17",
+      "note": "Angular packages must move together, so `upshift upgrade @angular/core` alone fails with ERESOLVE (@angular/common etc. pin @angular/core 16). ng update bumps every @angular/* package and runs the migrations. If you already bumped the packages by hand, run `ng update @angular/core --migrate-only --from=16 --to=17` to run them."
     }
   ],
-  "note": "After upgrading packages, run: ng update @angular/core@17 @angular/cli@17. See Update Guide for control flow (@if/@for) and standalone migration.",
+  "note": "Run ng update @angular/core@17 @angular/cli@17 before any manual package bump; ng update skips its migrations when the packages are already on 17. Then see the Update Guide for control flow (@if/@for) and standalone migration.",
   "links": [
     "https://angular.dev/update-guide",
     "https://v17.angular.io/guide/control-flow"

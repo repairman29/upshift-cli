@@ -9,13 +9,13 @@
       "id": "typescript",
       "description": "Upgrade typescript to 5.x",
       "package": "typescript",
-      "version": "^5.0.0"
+      "version": "5.9.3"
     },
     {
       "id": "tslib",
       "description": "Upgrade tslib if present (often used with TypeScript)",
       "package": "tslib",
-      "version": "^2.6.0"
+      "version": "2.9.1"
     }
   ],
   "links": [
