@@ -91,3 +91,11 @@ Open an issue or reach out to [@repairman29](https://github.com/repairman29).
 ## License
 
 By contributing, you agree that your contributions will be licensed under the Apache License 2.0.
+
+## Releasing
+
+Releases are automated by `.github/workflows/release.yml` (npm trusted publishing, no token):
+
+1. Bump `version` in `package.json` (and the two matching lines in `package-lock.json`).
+2. Add a `## <version> (<date>)` section to `CHANGELOG.md`.
+3. Merge to `main`. The workflow lints, tests, builds, publishes to npm with provenance, tags `v<version>`, and creates the GitHub Release from the changelog section. It does nothing if that version is already on npm.

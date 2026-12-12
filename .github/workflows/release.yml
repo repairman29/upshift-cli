@@ -1,0 +1,76 @@
+name: Release
+
+# Publishes to npm when the version in package.json isn't on npm yet, then tags the
+# commit and creates a GitHub Release from the matching CHANGELOG.md section.
+#
+# Uses npm trusted publishing (OIDC): no npm token is stored anywhere. One-time setup on
+# npmjs.com -> upshift-cli -> Settings -> Trusted Publisher -> GitHub Actions:
+#   organization/user: repairman29   repository: upshift-cli   workflow filename: release.yml
+#
+# To release: bump "version" in package.json, add a "## <version>" section to CHANGELOG.md,
+# merge to main. Re-run from the Actions tab (workflow_dispatch) if a run needs retrying.
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json, .github/workflows/release.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write # tag + GitHub Release
+  id-token: write # npm trusted publishing (OIDC) and provenance
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Check whether this version is already published
+        id: check
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm; nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install, lint, test, build
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          npm ci
+          npm run lint
+          npm run test:unit
+          npm run build
+
+      # Trusted publishing needs npm >= 11.5.1.
+      - name: Publish to npm
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          npm install -g npm@latest
+          npm publish --access public
+
+      - name: Tag and create GitHub Release
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '$0 ~ "^## "v"( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
+          printf '\n**Install:** `npm install -g upshift-cli@%s`\n' "$VERSION" >> notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
