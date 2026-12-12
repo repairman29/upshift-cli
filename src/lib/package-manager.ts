@@ -1,4 +1,4 @@
-import { existsSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
@@ -101,6 +101,53 @@ export async function getOutdatedPackages(cwd: string, pm?: PackageManager): Pro
   return [];
 }
 
+export type DeclaredDependency = {
+  /** The range as written in package.json, e.g. "1.2.3", "^1.2.3", "~1.2.3". */
+  range: string;
+  /** Declared under devDependencies (and not dependencies). */
+  dev: boolean;
+};
+
+/** How a package is declared in cwd/package.json, or null if it is not a direct dependency. */
+export function getDeclaredDependency(cwd: string, packageName: string): DeclaredDependency | null {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const prod = pkg.dependencies?.[packageName];
+    if (typeof prod === "string") return { range: prod, dev: false };
+    const dev = pkg.devDependencies?.[packageName];
+    if (typeof dev === "string") return { range: dev, dev: true };
+  } catch {
+    // no or unreadable package.json: fall through to the package manager defaults
+  }
+  return null;
+}
+
+/**
+ * Arguments for adding/upgrading one package so the edit matches how it is already declared:
+ * an exact pin stays exact, a ~range stays ~, and a devDependency stays a devDependency.
+ * (A plain `npm install x@1.2.3` would rewrite an exact pin "1.2.0" to "^1.2.3", and
+ * `yarn add`/`pnpm add` without -D would move a devDependency into dependencies.)
+ */
+export function getAddArgs(
+  pm: PackageManager,
+  packageName: string,
+  version?: string,
+  declared?: DeclaredDependency | null
+): string[] {
+  const range = declared?.range.trim() ?? "";
+  const exact = /^=?v?\d+\.\d+\.\d+(?:[-+][\w.+-]*)?$/.test(range);
+  const tilde = range.startsWith("~");
+  const spec = version ? `${packageName}@${tilde && /^\d/.test(version) ? "~" : ""}${version}` : packageName;
+
+  const args = pm === "npm" ? ["install", spec] : ["add", spec];
+  if (declared?.dev) args.push(pm === "yarn" ? "--dev" : "--save-dev");
+  if (exact) args.push(pm === "yarn" ? "--exact" : "--save-exact");
+  return args;
+}
+
 export async function installPackage(
   cwd: string,
   packageName: string,
@@ -108,15 +155,11 @@ export async function installPackage(
   pm?: PackageManager
 ): Promise<void> {
   const packageManager = pm ?? detectPackageManager(cwd);
-  const spec = version ? `${packageName}@${version}` : packageName;
-
-  if (packageManager === "npm") {
-    await runCommand("npm", ["install", spec], cwd);
-  } else if (packageManager === "yarn") {
-    await runCommand("yarn", ["add", spec], cwd);
-  } else if (packageManager === "pnpm") {
-    await runCommand("pnpm", ["add", spec], cwd);
-  }
+  await runCommand(
+    packageManager,
+    getAddArgs(packageManager, packageName, version, getDeclaredDependency(cwd, packageName)),
+    cwd
+  );
 }
 
 export async function reinstallDependencies(cwd: string, pm?: PackageManager): Promise<void> {

@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { runUpgrade } from "../lib/upgrade.js";
-import { runBatchUpgrade } from "../lib/batch-upgrade.js";
+import { runBatchUpgrade, batchExitCode } from "../lib/batch-upgrade.js";
 import { validateOrExit, fsPathSchema, packageNameSchema, versionSchema } from "../lib/validate.js";
 
 export function upgradeCommand(): Command {
@@ -16,20 +16,48 @@ export function upgradeCommand(): Command {
     .option("--dry-run", "Show planned changes without modifying files", false)
     .option("-y, --yes", "Skip confirmation prompts")
     .option("--skip-tests", "Skip running tests after upgrade")
+    .option(
+      "--isolate",
+      "Batch mode (npm/yarn/pnpm): install and test each package on its own; revert only the ones that fail"
+    )
+    .option("--report <file>", "Batch mode: write a JSON report of planned, upgraded and failed packages")
+    .addHelpText(
+      "after",
+      `
+Exit codes:
+  0  every planned upgrade landed (or there was nothing to do)
+  1  an upgrade failed to install, tests failed, or the run was refused/aborted
+
+Examples:
+  upshift upgrade react                                 # one package, tests + auto-rollback
+  upshift upgrade --all-minor --dry-run                 # preview minor/patch upgrades
+  upshift upgrade --all-minor --isolate --yes --report upshift-report.json
+                                                        # unattended (CI): keep what passes, report the rest`
+    )
     .action(async (pkg, options) => {
       validateOrExit(fsPathSchema, options.cwd);
+      if (options.report) validateOrExit(fsPathSchema, options.report);
 
       // Batch mode
       if (options.all || options.allMinor || options.allPatch) {
+        if (pkg) {
+          console.error(
+            `Error: Pass either a package name or a batch flag, not both (got "${pkg}" with --all/--all-minor/--all-patch)`
+          );
+          process.exit(1);
+        }
         const mode = options.all ? "all" : options.allMinor ? "minor" : "patch";
         try {
-          await runBatchUpgrade({
+          const report = await runBatchUpgrade({
             cwd: options.cwd,
             mode,
             dryRun: options.dryRun,
             yes: options.yes,
             skipTests: options.skipTests,
+            isolate: options.isolate,
+            reportPath: options.report,
           });
+          process.exitCode = batchExitCode(report);
         } catch (error) {
           const message = error instanceof Error ? error.message : "Unknown error";
           console.error(`Error: ${message}`);
@@ -39,6 +67,10 @@ export function upgradeCommand(): Command {
       }
 
       // Single package mode
+      if (options.isolate || options.report) {
+        console.error("Error: --isolate and --report only apply to batch mode (--all, --all-minor, --all-patch)");
+        process.exit(1);
+      }
       if (!pkg) {
         console.error("Error: Package name required (or use --all, --all-minor, --all-patch for batch mode)");
         process.exit(1);
