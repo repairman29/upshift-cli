@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import ora from "ora";
-import { existsSync, mkdirSync, readFileSync, copyFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, copyFileSync, writeFileSync } from "fs";
 import path from "path";
 import semver from "semver";
 import {
@@ -9,7 +9,9 @@ import {
   installPackage,
   runTests,
   getLockfileName,
+  reinstallDependencies,
   type PackageManager,
+  type OutdatedPackage,
 } from "./package-manager.js";
 import { loadConfig, parseTestCommand } from "./config.js";
 import { assessRisk } from "./explain.js";
@@ -27,6 +29,40 @@ export type BatchUpgradeOptions = {
   dryRun?: boolean;
   yes?: boolean;
   skipTests?: boolean;
+  /** npm/yarn/pnpm only: install + test each package on its own; a failure rolls back only that package. */
+  isolate?: boolean;
+  /** Write a machine-readable JSON report of the run to this path. */
+  reportPath?: string;
+};
+
+export type BatchMode = BatchUpgradeOptions["mode"];
+export type UpgradeType = "major" | "minor" | "patch";
+
+export type BatchReportEntry = {
+  name: string;
+  from: string;
+  to: string;
+  type: UpgradeType;
+};
+
+export type BatchFailure = BatchReportEntry & {
+  stage: "install" | "test";
+  reason: string;
+};
+
+export type BatchReport = {
+  schemaVersion: 1;
+  ecosystem: string;
+  mode: BatchMode;
+  dryRun: boolean;
+  isolate: boolean;
+  planned: BatchReportEntry[];
+  upgraded: BatchReportEntry[];
+  failed: BatchFailure[];
+  /** Outcome of the post-upgrade test run(s). "none" = no test command found. */
+  tests: "passed" | "failed" | "skipped" | "none" | "not-run";
+  /** True when a failed test run caused every upgrade in the batch to be reverted. */
+  rolledBack: boolean;
 };
 
 export type UpgradeCandidate = {
@@ -38,42 +74,40 @@ export type UpgradeCandidate = {
   target: string;
 };
 
-export async function runBatchUpgrade(options: BatchUpgradeOptions): Promise<void> {
+export async function runBatchUpgrade(options: BatchUpgradeOptions): Promise<BatchReport> {
   const ecosystem = detectEcosystem(options.cwd);
+  if (options.isolate && (ecosystem === "python" || ecosystem === "ruby" || ecosystem === "go")) {
+    process.stdout.write(
+      chalk.yellow(`--isolate is only supported for npm, yarn and pnpm; ignoring it for ${ecosystem}.\n`)
+    );
+  }
   if (ecosystem === "python") {
-    await runBatchUpgradePython(options);
-    return;
+    return finish(options, await runBatchUpgradeEcosystem(options, "python"));
   }
   if (ecosystem === "ruby") {
-    await runBatchUpgradeRuby(options);
-    return;
+    return finish(options, await runBatchUpgradeEcosystem(options, "ruby"));
   }
   if (ecosystem === "go") {
-    await runBatchUpgradeGo(options);
-    return;
+    return finish(options, await runBatchUpgradeEcosystem(options, "go"));
   }
+  return finish(options, await runBatchUpgradeNode(options));
+}
 
+async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchReport> {
   const spinner = ora("Scanning for upgradeable dependencies...").start();
 
   try {
     const packageManager = detectPackageManager(options.cwd);
+    const report = newReport(packageManager, options);
     spinner.text = `Using ${packageManager}...`;
 
-    // Get outdated packages
     const outdatedRaw = await getOutdatedPackages(options.cwd, packageManager);
-    const outdated: UpgradeCandidate[] = outdatedRaw.map((pkg) => ({
-      ...pkg,
-      upgradeType: getUpgradeType(pkg.current, pkg.latest),
-      target: pkg.latest,
-    }));
-
-    if (outdated.length === 0) {
+    if (outdatedRaw.length === 0) {
       spinner.succeed("All dependencies are up to date!");
-      return;
+      return report;
     }
 
-    // Filter based on mode
-    let candidates = filterCandidates(outdated, options.mode);
+    let candidates = selectCandidates(outdatedRaw, options.mode);
 
     // Upgrade policy: remove candidates blocked by risk level
     const config = loadConfig(options.cwd);
@@ -96,402 +130,411 @@ export async function runBatchUpgrade(options: BatchUpgradeOptions): Promise<voi
     }
 
     if (candidates.length === 0) {
-      spinner.succeed(`No ${options.mode} updates available`);
-      process.stdout.write(
-        chalk.gray(`Found ${outdated.length} outdated packages, but none match the ${options.mode} criteria.\n`)
-      );
-      process.stdout.write(chalk.gray("Run `upshift upgrade --all` to see all available upgrades.\n"));
-      return;
+      reportNoCandidates(spinner, outdatedRaw.length, options.mode, true);
+      return report;
     }
 
     spinner.succeed(`Found ${candidates.length} ${options.mode} upgrades (${packageManager})`);
+    printCandidates(candidates);
+    report.planned = candidates.map(toEntry);
 
-    // Display candidates
-    process.stdout.write(chalk.bold("\nPackages to upgrade:\n\n"));
-
-    for (const pkg of candidates) {
-      const typeColor =
-        pkg.upgradeType === "major" ? chalk.red : pkg.upgradeType === "minor" ? chalk.yellow : chalk.green;
-
-      process.stdout.write(
-        `  ${chalk.cyan(pkg.name.padEnd(30))} ${pkg.current.padEnd(12)} → ${typeColor(pkg.target.padEnd(12))} ${chalk.gray(`(${pkg.upgradeType})`)}\n`
-      );
-    }
-
-    // Dry run mode
     if (options.dryRun) {
       process.stdout.write(chalk.gray("\nDry run - no changes applied.\n"));
       process.stdout.write(chalk.gray("Remove --dry-run to apply these upgrades.\n"));
-      return;
+      return report;
     }
 
-    // Confirm
-    if (!options.yes) {
-      const confirmed = await confirmUpgrade(candidates.length);
-      if (!confirmed) {
-        process.stdout.write(chalk.gray("\nNo changes applied.\n"));
-        return;
-      }
-    }
+    if (!(await confirmOrRefuse(options, candidates.length))) return report;
 
-    // Create backup
     const backupDir = createBackup(options.cwd, packageManager);
     process.stdout.write(chalk.gray(`\nBackup created: ${backupDir}\n\n`));
 
-    // Upgrade packages one by one
-    let succeeded = 0;
-    let failed = 0;
+    const customTestCommand = parseTestCommand(config.testCommand);
+    const hasTests = !options.skipTests && Boolean(customTestCommand || getTestScript(options.cwd));
 
-    for (const pkg of candidates) {
-      const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
-
-      try {
-        await installPackage(options.cwd, pkg.name, pkg.target, packageManager);
-        pkgSpinner.succeed(`${pkg.name} ${pkg.current} → ${pkg.target}`);
-        succeeded++;
-      } catch {
-        pkgSpinner.fail(`${pkg.name} failed to upgrade`);
-        failed++;
+    if (options.isolate) {
+      await upgradeIsolated(options, packageManager, candidates, hasTests, report);
+    } else {
+      for (const pkg of candidates) {
+        const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
+        try {
+          await installPackage(options.cwd, pkg.name, pkg.target, packageManager);
+          pkgSpinner.succeed(`${pkg.name} ${pkg.current} → ${pkg.target}`);
+          report.upgraded.push(toEntry(pkg));
+        } catch (error) {
+          const reason = failureReason(error);
+          pkgSpinner.fail(`${pkg.name} failed to upgrade: ${reason}`);
+          report.failed.push({ ...toEntry(pkg), stage: "install", reason });
+        }
       }
-    }
 
-    // Run tests if not skipped
-    if (!options.skipTests) {
-      const customTestCommand = parseTestCommand(config.testCommand);
-      const testScript = getTestScript(options.cwd);
-      if (customTestCommand || testScript) {
+      if (options.skipTests) {
+        report.tests = "skipped";
+      } else if (!hasTests) {
+        report.tests = "none";
+      } else if (report.upgraded.length > 0) {
         const testSpinner = ora("Running tests...").start();
         try {
           await runTests(options.cwd, packageManager);
           testSpinner.succeed("Tests passed");
+          report.tests = "passed";
         } catch {
           testSpinner.stop();
+          report.tests = "failed";
           process.stdout.write(chalk.red("Tests failed after the batch upgrade.\n"));
-          const rolledBack = await tryRollback(options.cwd, packageManager);
-          if (rolledBack) {
+          report.rolledBack = await tryRollback(options.cwd, packageManager);
+          if (report.rolledBack) {
             process.stdout.write(
               chalk.green("Rolled back to the previous state (package.json and lockfile restored).\n")
             );
+            report.upgraded = [];
           }
           process.stdout.write(
             chalk.gray(
-              "Next: Upgrade one package at a time with `upshift upgrade <package>` to find the breaking upgrade, or run `upshift explain <package> --ai` for breaking-change guidance.\n"
+              "Next: Re-run with `--isolate` to test each package on its own and keep the ones that pass, or run `upshift explain <package> --ai` for breaking-change guidance.\n"
             )
           );
-          process.exit(1);
+          return report;
         }
       }
     }
 
-    // Summary
-    process.stdout.write(chalk.bold("\nUpgrade Summary:\n"));
-    process.stdout.write(chalk.green(`  ✔ ${succeeded} packages upgraded\n`));
-    if (failed > 0) {
-      process.stdout.write(chalk.red(`  ✖ ${failed} packages failed\n`));
-    }
-    process.stdout.write(chalk.gray("\nTip: Run `upshift rollback` to undo all changes.\n"));
+    printSummary(report);
+    return report;
   } catch (error) {
     spinner.fail("Batch upgrade failed");
     throw error;
   }
 }
 
-async function runBatchUpgradePython(options: BatchUpgradeOptions): Promise<void> {
-  const spinner = ora("Scanning for outdated Python packages...").start();
-  try {
-    const outdatedRaw = await getPythonOutdated(options.cwd);
-    const outdated: UpgradeCandidate[] = outdatedRaw.map((pkg) => ({
-      ...pkg,
-      upgradeType: getUpgradeType(pkg.current, pkg.latest),
-      target: pkg.latest,
-    }));
-    if (outdated.length === 0) {
-      spinner.succeed("All Python dependencies are up to date!");
-      return;
+/**
+ * Upgrade one package at a time: install, run tests, and on failure restore package.json and
+ * the lockfile to the state before THAT package, so one breaking upgrade never blocks the rest.
+ */
+async function upgradeIsolated(
+  options: BatchUpgradeOptions,
+  packageManager: PackageManager,
+  candidates: UpgradeCandidate[],
+  hasTests: boolean,
+  report: BatchReport
+): Promise<void> {
+  const files = ["package.json", getLockfileName(packageManager)].map((f) => path.join(options.cwd, f));
+  let testsRan = false;
+
+  for (const pkg of candidates) {
+    const snapshot = files.map((file) => (existsSync(file) ? readFileSync(file) : null));
+    const restore = async () => {
+      files.forEach((file, i) => {
+        const bytes = snapshot[i];
+        if (bytes) writeFileSync(file, bytes);
+      });
+      try {
+        await reinstallDependencies(options.cwd, packageManager);
+      } catch {
+        process.stdout.write(chalk.red(`  Restoring ${pkg.name} failed; run \`upshift rollback\` to recover.\n`));
+      }
+    };
+
+    const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
+    try {
+      await installPackage(options.cwd, pkg.name, pkg.target, packageManager);
+    } catch (error) {
+      const reason = failureReason(error);
+      pkgSpinner.fail(`${pkg.name} failed to install: ${reason}`);
+      report.failed.push({ ...toEntry(pkg), stage: "install", reason });
+      await restore();
+      continue;
     }
-    const candidates = filterCandidates(outdated, options.mode);
-    if (candidates.length === 0) {
-      spinner.succeed(`No ${options.mode} updates available`);
-      process.stdout.write(
-        chalk.gray(`Found ${outdated.length} outdated packages, but none match the ${options.mode} criteria.\n`)
-      );
-      return;
-    }
-    spinner.succeed(`Found ${candidates.length} ${options.mode} upgrades (Python)`);
-    process.stdout.write(chalk.bold("\nPackages to upgrade:\n\n"));
-    for (const pkg of candidates) {
-      const typeColor =
-        pkg.upgradeType === "major" ? chalk.red : pkg.upgradeType === "minor" ? chalk.yellow : chalk.green;
-      process.stdout.write(
-        `  ${chalk.cyan(pkg.name.padEnd(30))} ${pkg.current.padEnd(12)} → ${typeColor(pkg.target.padEnd(12))} ${chalk.gray(`(${pkg.upgradeType})`)}\n`
-      );
-    }
-    if (options.dryRun) {
-      process.stdout.write(chalk.gray("\nDry run - no changes applied.\n"));
-      return;
-    }
-    if (!options.yes) {
-      const confirmed = await confirmUpgrade(candidates.length);
-      if (!confirmed) {
-        process.stdout.write(chalk.gray("\nNo changes applied.\n"));
-        return;
+
+    if (hasTests) {
+      pkgSpinner.text = `Testing ${pkg.name} ${pkg.target}...`;
+      testsRan = true;
+      try {
+        await runTests(options.cwd, packageManager);
+      } catch (error) {
+        const reason = failureReason(error);
+        pkgSpinner.fail(`${pkg.name} ${pkg.current} → ${pkg.target}: tests failed, reverted`);
+        report.failed.push({ ...toEntry(pkg), stage: "test", reason });
+        await restore();
+        continue;
       }
     }
-    const backupDir = createBackupPython(options.cwd);
+
+    pkgSpinner.succeed(`${pkg.name} ${pkg.current} → ${pkg.target}${hasTests ? " (tests passed)" : ""}`);
+    report.upgraded.push(toEntry(pkg));
+  }
+
+  if (options.skipTests) report.tests = "skipped";
+  else if (!hasTests) report.tests = "none";
+  else if (!testsRan) report.tests = "not-run";
+  else report.tests = report.failed.some((f) => f.stage === "test") ? "failed" : "passed";
+}
+
+type EcosystemAdapter = {
+  label: string;
+  noun: string;
+  outdated: (cwd: string) => Promise<OutdatedPackage[]>;
+  upgrade: (cwd: string, name: string, version: string) => Promise<void>;
+  backup: (cwd: string) => string;
+  rollback: (cwd: string, backupDir: string) => unknown;
+  testCommand: (cwd: string) => string[] | null | Promise<string[] | null>;
+};
+
+const subOptions = (cwd: string, packageName: string, toVersion: string) => ({
+  cwd,
+  packageName,
+  toVersion,
+  dryRun: false,
+  yes: true,
+  skipTests: true,
+});
+
+const ADAPTERS: Record<"python" | "ruby" | "go", EcosystemAdapter> = {
+  python: {
+    label: "Python",
+    noun: "Python packages",
+    outdated: getPythonOutdated,
+    upgrade: (cwd, name, v) => runPythonUpgrade(subOptions(cwd, name, v)),
+    backup: createBackupPython,
+    rollback: tryRollbackPython,
+    testCommand: getTestCommandPython,
+  },
+  ruby: {
+    label: "Ruby",
+    noun: "Ruby gems",
+    outdated: getRubyOutdated,
+    upgrade: (cwd, name, v) => runRubyUpgrade(subOptions(cwd, name, v)),
+    backup: createBackupRuby,
+    rollback: tryRollbackRuby,
+    testCommand: getTestCommandRuby,
+  },
+  go: {
+    label: "Go",
+    noun: "Go modules",
+    outdated: getGoOutdated,
+    upgrade: (cwd, name, v) => runGoUpgrade(subOptions(cwd, name, v)),
+    backup: createBackupGo,
+    rollback: tryRollbackGo,
+    testCommand: getTestCommandGo,
+  },
+};
+
+async function runBatchUpgradeEcosystem(
+  options: BatchUpgradeOptions,
+  ecosystem: keyof typeof ADAPTERS
+): Promise<BatchReport> {
+  const adapter = ADAPTERS[ecosystem];
+  const report = newReport(ecosystem, options);
+  const spinner = ora(`Scanning for outdated ${adapter.noun}...`).start();
+  try {
+    const outdatedRaw = await adapter.outdated(options.cwd);
+    if (outdatedRaw.length === 0) {
+      spinner.succeed(`All ${adapter.label} dependencies are up to date!`);
+      return report;
+    }
+    const candidates = selectCandidates(outdatedRaw, options.mode);
+    if (candidates.length === 0) {
+      reportNoCandidates(spinner, outdatedRaw.length, options.mode, false);
+      return report;
+    }
+    spinner.succeed(`Found ${candidates.length} ${options.mode} upgrades (${adapter.label})`);
+    printCandidates(candidates);
+    report.planned = candidates.map(toEntry);
+    if (options.dryRun) {
+      process.stdout.write(chalk.gray("\nDry run - no changes applied.\n"));
+      return report;
+    }
+    if (!(await confirmOrRefuse(options, candidates.length))) return report;
+
+    const backupDir = adapter.backup(options.cwd);
     process.stdout.write(chalk.gray(`\nBackup created: ${backupDir}\n\n`));
-    let succeeded = 0;
-    let failed = 0;
     for (const pkg of candidates) {
       const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
       try {
-        await runPythonUpgrade({
-          cwd: options.cwd,
-          packageName: pkg.name,
-          toVersion: pkg.target,
-          dryRun: false,
-          yes: true,
-          skipTests: true,
-        });
+        await adapter.upgrade(options.cwd, pkg.name, pkg.target);
         pkgSpinner.succeed(`${pkg.name} ${pkg.current} → ${pkg.target}`);
-        succeeded++;
-      } catch {
-        pkgSpinner.fail(`${pkg.name} failed to upgrade`);
-        failed++;
+        report.upgraded.push(toEntry(pkg));
+      } catch (error) {
+        const reason = failureReason(error);
+        pkgSpinner.fail(`${pkg.name} failed to upgrade: ${reason}`);
+        report.failed.push({ ...toEntry(pkg), stage: "install", reason });
       }
     }
-    if (!options.skipTests) {
-      const parts = getTestCommandPython(options.cwd);
-      if (parts && parts.length > 0) {
+    if (options.skipTests) {
+      report.tests = "skipped";
+    } else {
+      const parts = await adapter.testCommand(options.cwd);
+      if (!parts || parts.length === 0) {
+        report.tests = "none";
+      } else if (report.upgraded.length > 0) {
         const testSpinner = ora("Running tests...").start();
         try {
           await runCommand(parts[0], parts.slice(1), options.cwd);
           testSpinner.succeed("Tests passed");
+          report.tests = "passed";
         } catch {
           testSpinner.fail("Tests failed - rolling back all upgrades");
-          tryRollbackPython(options.cwd, backupDir);
-          throw new Error("Tests failed after batch upgrade; changes rolled back");
+          adapter.rollback(options.cwd, backupDir);
+          report.tests = "failed";
+          report.rolledBack = true;
+          report.upgraded = [];
+          return report;
         }
       }
     }
-    process.stdout.write(chalk.bold("\nUpgrade Summary:\n"));
-    process.stdout.write(chalk.green(`  ✔ ${succeeded} packages upgraded\n`));
-    if (failed > 0) process.stdout.write(chalk.red(`  ✖ ${failed} packages failed\n`));
-    process.stdout.write(chalk.gray("\nTip: Run `upshift rollback` to undo all changes.\n"));
+    printSummary(report);
+    return report;
   } catch (error) {
     spinner.fail("Batch upgrade failed");
     throw error;
   }
 }
 
-async function runBatchUpgradeRuby(options: BatchUpgradeOptions): Promise<void> {
-  const spinner = ora("Scanning for outdated Ruby gems...").start();
-  try {
-    const outdatedRaw = await getRubyOutdated(options.cwd);
-    const outdated: UpgradeCandidate[] = outdatedRaw.map((pkg) => ({
-      ...pkg,
-      upgradeType: getUpgradeType(pkg.current, pkg.latest),
-      target: pkg.latest,
-    }));
-    if (outdated.length === 0) {
-      spinner.succeed("All Ruby dependencies are up to date!");
-      return;
-    }
-    const candidates = filterCandidates(outdated, options.mode);
-    if (candidates.length === 0) {
-      spinner.succeed(`No ${options.mode} updates available`);
-      process.stdout.write(
-        chalk.gray(`Found ${outdated.length} outdated packages, but none match the ${options.mode} criteria.\n`)
-      );
-      return;
-    }
-    spinner.succeed(`Found ${candidates.length} ${options.mode} upgrades (Ruby)`);
-    process.stdout.write(chalk.bold("\nPackages to upgrade:\n\n"));
-    for (const pkg of candidates) {
-      const typeColor =
-        pkg.upgradeType === "major" ? chalk.red : pkg.upgradeType === "minor" ? chalk.yellow : chalk.green;
-      process.stdout.write(
-        `  ${chalk.cyan(pkg.name.padEnd(30))} ${pkg.current.padEnd(12)} → ${typeColor(pkg.target.padEnd(12))} ${chalk.gray(`(${pkg.upgradeType})`)}\n`
-      );
-    }
-    if (options.dryRun) {
-      process.stdout.write(chalk.gray("\nDry run - no changes applied.\n"));
-      return;
-    }
-    if (!options.yes) {
-      const confirmed = await confirmUpgrade(candidates.length);
-      if (!confirmed) {
-        process.stdout.write(chalk.gray("\nNo changes applied.\n"));
-        return;
-      }
-    }
-    const backupDir = createBackupRuby(options.cwd);
-    process.stdout.write(chalk.gray(`\nBackup created: ${backupDir}\n\n`));
-    let succeeded = 0;
-    let failed = 0;
-    for (const pkg of candidates) {
-      const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
-      try {
-        await runRubyUpgrade({
-          cwd: options.cwd,
-          packageName: pkg.name,
-          toVersion: pkg.target,
-          dryRun: false,
-          yes: true,
-          skipTests: true,
-        });
-        pkgSpinner.succeed(`${pkg.name} ${pkg.current} → ${pkg.target}`);
-        succeeded++;
-      } catch {
-        pkgSpinner.fail(`${pkg.name} failed to upgrade`);
-        failed++;
-      }
-    }
-    if (!options.skipTests) {
-      const parts = await getTestCommandRuby(options.cwd);
-      if (parts && parts.length > 0) {
-        const testSpinner = ora("Running tests...").start();
-        try {
-          await runCommand(parts[0], parts.slice(1), options.cwd);
-          testSpinner.succeed("Tests passed");
-        } catch {
-          testSpinner.fail("Tests failed - rolling back all upgrades");
-          tryRollbackRuby(options.cwd, backupDir);
-          throw new Error("Tests failed after batch upgrade; changes rolled back");
-        }
-      }
-    }
-    process.stdout.write(chalk.bold("\nUpgrade Summary:\n"));
-    process.stdout.write(chalk.green(`  ✔ ${succeeded} packages upgraded\n`));
-    if (failed > 0) process.stdout.write(chalk.red(`  ✖ ${failed} packages failed\n`));
-    process.stdout.write(chalk.gray("\nTip: Run `upshift rollback` to undo all changes.\n"));
-  } catch (error) {
-    spinner.fail("Batch upgrade failed");
-    throw error;
-  }
-}
-
-async function runBatchUpgradeGo(options: BatchUpgradeOptions): Promise<void> {
-  const spinner = ora("Scanning for outdated Go modules...").start();
-  try {
-    const outdatedRaw = await getGoOutdated(options.cwd);
-    const outdated: UpgradeCandidate[] = outdatedRaw.map((pkg) => ({
-      ...pkg,
-      upgradeType: getUpgradeType(pkg.current, pkg.latest),
-      target: pkg.latest,
-    }));
-    if (outdated.length === 0) {
-      spinner.succeed("All Go dependencies are up to date!");
-      return;
-    }
-    const candidates = filterCandidates(outdated, options.mode);
-    if (candidates.length === 0) {
-      spinner.succeed(`No ${options.mode} updates available`);
-      process.stdout.write(
-        chalk.gray(`Found ${outdated.length} outdated packages, but none match the ${options.mode} criteria.\n`)
-      );
-      return;
-    }
-    spinner.succeed(`Found ${candidates.length} ${options.mode} upgrades (Go)`);
-    process.stdout.write(chalk.bold("\nPackages to upgrade:\n\n"));
-    for (const pkg of candidates) {
-      const typeColor =
-        pkg.upgradeType === "major" ? chalk.red : pkg.upgradeType === "minor" ? chalk.yellow : chalk.green;
-      process.stdout.write(
-        `  ${chalk.cyan(pkg.name.padEnd(30))} ${pkg.current.padEnd(12)} → ${typeColor(pkg.target.padEnd(12))} ${chalk.gray(`(${pkg.upgradeType})`)}\n`
-      );
-    }
-    if (options.dryRun) {
-      process.stdout.write(chalk.gray("\nDry run - no changes applied.\n"));
-      return;
-    }
-    if (!options.yes) {
-      const confirmed = await confirmUpgrade(candidates.length);
-      if (!confirmed) {
-        process.stdout.write(chalk.gray("\nNo changes applied.\n"));
-        return;
-      }
-    }
-    const backupDir = createBackupGo(options.cwd);
-    process.stdout.write(chalk.gray(`\nBackup created: ${backupDir}\n\n`));
-    let succeeded = 0;
-    let failed = 0;
-    for (const pkg of candidates) {
-      const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
-      try {
-        await runGoUpgrade({
-          cwd: options.cwd,
-          packageName: pkg.name,
-          toVersion: pkg.target,
-          dryRun: false,
-          yes: true,
-          skipTests: true,
-        });
-        pkgSpinner.succeed(`${pkg.name} ${pkg.current} → ${pkg.target}`);
-        succeeded++;
-      } catch {
-        pkgSpinner.fail(`${pkg.name} failed to upgrade`);
-        failed++;
-      }
-    }
-    if (!options.skipTests) {
-      const parts = getTestCommandGo(options.cwd);
-      if (parts && parts.length > 0) {
-        const testSpinner = ora("Running tests...").start();
-        try {
-          await runCommand(parts[0], parts.slice(1), options.cwd);
-          testSpinner.succeed("Tests passed");
-        } catch {
-          testSpinner.fail("Tests failed - rolling back all upgrades");
-          tryRollbackGo(options.cwd, backupDir);
-          throw new Error("Tests failed after batch upgrade; changes rolled back");
-        }
-      }
-    }
-    process.stdout.write(chalk.bold("\nUpgrade Summary:\n"));
-    process.stdout.write(chalk.green(`  ✔ ${succeeded} packages upgraded\n`));
-    if (failed > 0) process.stdout.write(chalk.red(`  ✖ ${failed} packages failed\n`));
-    process.stdout.write(chalk.gray("\nTip: Run `upshift rollback` to undo all changes.\n"));
-  } catch (error) {
-    spinner.fail("Batch upgrade failed");
-    throw error;
-  }
-}
-
-function getUpgradeType(current: string, target: string): "major" | "minor" | "patch" {
-  const currentClean = semver.coerce(current)?.version;
-  const targetClean = semver.coerce(target)?.version;
-
-  if (!currentClean || !targetClean) return "major";
-
-  if (semver.major(targetClean) > semver.major(currentClean)) return "major";
-  if (semver.minor(targetClean) > semver.minor(currentClean)) return "minor";
+/** The upgrade kind of current → target, or null when target is not newer than current. */
+export function classifyUpgrade(current: string, target: string): UpgradeType | null {
+  const from = semver.coerce(current, { loose: true });
+  const to = semver.coerce(target, { loose: true });
+  if (!from || !to || !semver.gt(to, from)) return null;
+  if (to.major > from.major) return "major";
+  if (to.minor > from.minor) return "minor";
   return "patch";
 }
 
-function filterCandidates(candidates: UpgradeCandidate[], mode: "all" | "minor" | "patch"): UpgradeCandidate[] {
-  if (mode === "all") {
-    return candidates;
-  }
+const ALLOWED: Record<BatchMode, UpgradeType[]> = {
+  all: ["major", "minor", "patch"],
+  minor: ["minor", "patch"],
+  patch: ["patch"],
+};
 
-  if (mode === "minor") {
-    return candidates
-      .filter((c) => c.upgradeType !== "major")
-      .map((c) => ({
-        ...c,
-        target: c.wanted,
-      }));
+/**
+ * Turn raw outdated entries into upgrade candidates for a batch mode.
+ *
+ * - The target is the newest of `latest` and `wanted` that the mode allows, so an exact pin
+ *   (`"x": "1.0.0"`, where wanted === current) still gets its in-major upgrade under
+ *   --all-minor, and a package whose latest is a new major still gets its in-range
+ *   minor/patch (`wanted`).
+ * - A missing `current` (npm/pnpm omit it before `install`, e.g. a fresh CI checkout) falls
+ *   back to `wanted`, the version an install would resolve today.
+ * - Entries whose target is not newer than current are dropped instead of being "upgraded"
+ *   to the same version.
+ */
+export function selectCandidates(outdated: OutdatedPackage[], mode: BatchMode): UpgradeCandidate[] {
+  const out: UpgradeCandidate[] = [];
+  for (const pkg of outdated) {
+    const current = pkg.current || pkg.wanted;
+    if (!current) continue;
+    const options = [pkg.latest, pkg.wanted].filter((v): v is string => Boolean(v));
+    for (const target of options) {
+      const kind = classifyUpgrade(current, target);
+      if (kind && ALLOWED[mode].includes(kind)) {
+        out.push({ ...pkg, current, upgradeType: kind, target });
+        break;
+      }
+    }
   }
+  return out;
+}
 
-  if (mode === "patch") {
-    return candidates
-      .filter((c) => c.upgradeType === "patch")
-      .map((c) => ({
-        ...c,
-        target: c.wanted,
-      }));
+function newReport(ecosystem: string, options: BatchUpgradeOptions): BatchReport {
+  return {
+    schemaVersion: 1,
+    ecosystem,
+    mode: options.mode,
+    dryRun: Boolean(options.dryRun),
+    isolate: Boolean(options.isolate),
+    planned: [],
+    upgraded: [],
+    failed: [],
+    tests: "not-run",
+    rolledBack: false,
+  };
+}
+
+function toEntry(pkg: UpgradeCandidate): BatchReportEntry {
+  return { name: pkg.name, from: pkg.current, to: pkg.target, type: pkg.upgradeType };
+}
+
+/** One line explaining why a command failed: the last non-empty stderr line, else the message. */
+export function failureReason(error: unknown): string {
+  const stderr = (error as { stderr?: unknown } | null)?.stderr;
+  if (typeof stderr === "string") {
+    const lines = stderr
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l && !/^npm (ERR!|error) *$/.test(l));
+    const line = lines.find((l) => /\b(ERESOLVE|ETARGET|E404|ENOTFOUND|ERR_PNPM|error)\b/i.test(l)) ?? lines[0];
+    if (line) return truncate(line);
   }
+  return truncate(error instanceof Error ? error.message : String(error));
+}
 
-  return candidates;
+function truncate(s: string, max = 200): string {
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+function finish(options: BatchUpgradeOptions, report: BatchReport): BatchReport {
+  if (options.reportPath) {
+    writeFileSync(options.reportPath, JSON.stringify(report, null, 2) + "\n", "utf8");
+    process.stdout.write(chalk.gray(`Report written to ${options.reportPath}\n`));
+  }
+  return report;
+}
+
+/** Exit status for a finished batch: 0 if everything planned landed (or nothing to do), 1 otherwise. */
+export function batchExitCode(report: BatchReport): 0 | 1 {
+  return report.failed.length > 0 || report.tests === "failed" ? 1 : 0;
+}
+
+function printCandidates(candidates: UpgradeCandidate[]): void {
+  process.stdout.write(chalk.bold("\nPackages to upgrade:\n\n"));
+  for (const pkg of candidates) {
+    const typeColor =
+      pkg.upgradeType === "major" ? chalk.red : pkg.upgradeType === "minor" ? chalk.yellow : chalk.green;
+    process.stdout.write(
+      `  ${chalk.cyan(pkg.name.padEnd(30))} ${pkg.current.padEnd(12)} → ${typeColor(pkg.target.padEnd(12))} ${chalk.gray(`(${pkg.upgradeType})`)}\n`
+    );
+  }
+}
+
+function reportNoCandidates(
+  spinner: { succeed: (text: string) => unknown },
+  outdatedCount: number,
+  mode: BatchMode,
+  hintAll: boolean
+): void {
+  spinner.succeed(`No ${mode} updates available`);
+  process.stdout.write(chalk.gray(`Found ${outdatedCount} outdated packages, but none match the ${mode} criteria.\n`));
+  if (hintAll && mode !== "all") {
+    process.stdout.write(chalk.gray("Run `upshift upgrade --all --dry-run` to see all available upgrades.\n"));
+  }
+}
+
+function printSummary(report: BatchReport): void {
+  process.stdout.write(chalk.bold("\nUpgrade Summary:\n"));
+  process.stdout.write(chalk.green(`  ✔ ${report.upgraded.length} packages upgraded\n`));
+  if (report.failed.length > 0) {
+    process.stdout.write(chalk.red(`  ✖ ${report.failed.length} packages failed\n`));
+    for (const f of report.failed) {
+      process.stdout.write(chalk.gray(`    - ${f.name} ${f.from} → ${f.to} (${f.stage}): ${f.reason}\n`));
+    }
+  }
+  process.stdout.write(chalk.gray("\nTip: Run `upshift rollback` to undo all changes.\n"));
+}
+
+/**
+ * Ask before applying. Without a TTY there is nobody to answer, so refuse loudly instead of
+ * printing a prompt and exiting 0 with nothing applied (which made scheduled runs look green).
+ */
+async function confirmOrRefuse(options: BatchUpgradeOptions, count: number): Promise<boolean> {
+  if (options.yes) return true;
+  if (!process.stdin.isTTY) {
+    throw new Error(
+      `Refusing to apply ${count} upgrade(s) without confirmation: stdin is not a terminal. Re-run with --yes (or --dry-run to preview).`
+    );
+  }
+  const confirmed = await confirmUpgrade(count);
+  if (!confirmed) process.stdout.write(chalk.gray("\nNo changes applied.\n"));
+  return confirmed;
 }
 
 function createBackup(cwd: string, pm: PackageManager): string {

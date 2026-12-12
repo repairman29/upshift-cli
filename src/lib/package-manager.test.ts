@@ -11,6 +11,9 @@ import {
   getLockfileName,
   getInstallCommand,
   getAddCommand,
+  getAddArgs,
+  getDeclaredDependency,
+  installPackage,
   runTests,
   PackageManager,
 } from "./package-manager.js";
@@ -312,5 +315,71 @@ describe("runTests", () => {
     setupProject({ testCommand: "npm run build" });
     vi.mocked(runCommand).mockRejectedValueOnce(new Error("exit 1"));
     await expect(runTests(TMP, "npm")).rejects.toThrow("exit 1");
+  });
+});
+
+describe("getAddArgs (preserve how a dependency is declared)", () => {
+  it("keeps exact pins exact for npm, yarn and pnpm", () => {
+    const declared = { range: "1.2.0", dev: false };
+    expect(getAddArgs("npm", "x", "1.3.0", declared)).toEqual(["install", "x@1.3.0", "--save-exact"]);
+    expect(getAddArgs("yarn", "x", "1.3.0", declared)).toEqual(["add", "x@1.3.0", "--exact"]);
+    expect(getAddArgs("pnpm", "x", "1.3.0", declared)).toEqual(["add", "x@1.3.0", "--save-exact"]);
+  });
+
+  it("keeps ~ ranges as ~ and leaves ^ ranges to the package manager default", () => {
+    expect(getAddArgs("npm", "x", "1.3.0", { range: "~1.2.0", dev: false })).toEqual(["install", "x@~1.3.0"]);
+    expect(getAddArgs("npm", "x", "1.3.0", { range: "^1.2.0", dev: false })).toEqual(["install", "x@1.3.0"]);
+  });
+
+  it("keeps devDependencies in devDependencies", () => {
+    expect(getAddArgs("npm", "x", "1.3.0", { range: "^1.2.0", dev: true })).toEqual([
+      "install",
+      "x@1.3.0",
+      "--save-dev",
+    ]);
+    expect(getAddArgs("yarn", "x", "1.3.0", { range: "^1.2.0", dev: true })).toEqual(["add", "x@1.3.0", "--dev"]);
+    expect(getAddArgs("pnpm", "@s/x", "1.3.0", { range: "1.2.0", dev: true })).toEqual([
+      "add",
+      "@s/x@1.3.0",
+      "--save-dev",
+      "--save-exact",
+    ]);
+  });
+
+  it("with no version or no declaration falls back to plain add", () => {
+    expect(getAddArgs("npm", "x")).toEqual(["install", "x"]);
+    expect(getAddArgs("pnpm", "x", "2.0.0", null)).toEqual(["add", "x@2.0.0"]);
+  });
+
+  it("treats non-semver ranges (tags, urls, *) as not exact", () => {
+    for (const range of ["latest", "*", "git+https://example.com/x.git", ">=1 <2", "1.x"]) {
+      expect(getAddArgs("npm", "x", "1.3.0", { range, dev: false })).toEqual(["install", "x@1.3.0"]);
+    }
+  });
+});
+
+describe("getDeclaredDependency / installPackage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    if (existsSync(TMP)) rmSync(TMP, { recursive: true, force: true });
+    mkdirSync(TMP, { recursive: true });
+    writeFileSync(
+      path.join(TMP, "package.json"),
+      JSON.stringify({ dependencies: { a: "1.0.0" }, devDependencies: { b: "~2.0.0" } })
+    );
+  });
+
+  it("reads prod/dev placement and the declared range", () => {
+    expect(getDeclaredDependency(TMP, "a")).toEqual({ range: "1.0.0", dev: false });
+    expect(getDeclaredDependency(TMP, "b")).toEqual({ range: "~2.0.0", dev: true });
+    expect(getDeclaredDependency(TMP, "c")).toBeNull();
+    expect(getDeclaredDependency(path.join(TMP, "nope"), "a")).toBeNull();
+  });
+
+  it("installPackage passes the preserving args to the package manager", async () => {
+    await installPackage(TMP, "a", "1.1.0", "npm");
+    await installPackage(TMP, "b", "2.0.3", "pnpm");
+    expect(runCommand).toHaveBeenCalledWith("npm", ["install", "a@1.1.0", "--save-exact"], TMP);
+    expect(runCommand).toHaveBeenCalledWith("pnpm", ["add", "b@~2.0.3", "--save-dev"], TMP);
   });
 });
