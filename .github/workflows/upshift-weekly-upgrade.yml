@@ -1,0 +1,121 @@
+# Weekly Upshift upgrade loop — self-dogfooding upshift-cli on its own repo.
+#
+# Doctrine:
+#   - Batch minor/patch upgrades once a week on Monday morning
+#   - Majors are excluded on purpose (scheduled as dedicated PRs)
+#   - Linter/compiler excludes live in .upshiftrc.json (honored natively by upshift-cli >= 0.5.9)
+#   - Gate: lint, unit tests, and build must pass before a PR opens
+#   - A human reviews and merges; this workflow never auto-merges
+
+name: Upshift Weekly Upgrades
+
+on:
+  schedule:
+    - cron: "0 11 * * 1" # Monday 11:00 UTC = early AM US
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upshift-weekly-upgrades
+  cancel-in-progress: false
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Upshift CLI (published build)
+        run: npm install -g upshift-cli@latest
+
+      - name: Scan before upgrades
+        id: before
+        run: |
+          set +e
+          upshift scan --json 2>/dev/null > /tmp/upshift-scan-before.json
+          set -e
+          OUTDATED=$(jq '.outdated | length' /tmp/upshift-scan-before.json 2>/dev/null || echo 0)
+          VULNS=$(jq '.vulnerabilities.items | length' /tmp/upshift-scan-before.json 2>/dev/null || echo 0)
+          echo "outdated=${OUTDATED}" >> "$GITHUB_OUTPUT"
+          echo "vulns=${VULNS}" >> "$GITHUB_OUTPUT"
+          echo "Before: ${OUTDATED} outdated, ${VULNS} vulnerabilities"
+
+      - name: Batched minor/patch upgrades (upshift upgrade --all-minor)
+        run: |
+          upshift upgrade --all-minor -y --skip-tests
+          npm install --package-lock-only --ignore-scripts
+
+      - name: Compute weekly branch metadata
+        id: meta
+        run: |
+          echo "branch=upshift/weekly-$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Detect changes
+        id: diff
+        run: |
+          if git diff --quiet -- package.json package-lock.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No minor/patch upgrades available this week."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git --no-pager diff -- package.json
+          fi
+
+      - name: Gate — lint, unit tests, and build
+        if: steps.diff.outputs.changed == 'true'
+        run: npm run lint && npm run test:unit && npm run build
+
+      - name: Scan after upgrades
+        id: after
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          set +e
+          upshift scan --json 2>/dev/null > /tmp/upshift-scan-after.json
+          set -e
+          OUTDATED=$(jq '.outdated | length' /tmp/upshift-scan-after.json 2>/dev/null || echo 0)
+          echo "outdated=${OUTDATED}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload scan reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upshift-scan-reports
+          path: /tmp/upshift-scan-*.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Open PR for weekly upgrades
+        id: cpr
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: ${{ steps.meta.outputs.branch }}
+          delete-branch: true
+          commit-message: "chore(deps): weekly batched minor/patch upgrades (upshift)"
+          title: "chore(deps): weekly batched minor/patch upgrades (upshift)"
+          labels: dependencies
+          add-paths: |
+            package.json
+            package-lock.json
+          body: |
+            Weekly batched **minor/patch** dependency upgrades from `upshift upgrade --all-minor`
+            (self-dogfooding `upshift-cli@latest`).
+
+            - Outdated packages before: ${{ steps.before.outputs.outdated }} — after: ${{ steps.after.outputs.outdated }}
+            - Vulnerabilities reported at scan time: ${{ steps.before.outputs.vulns }}
+            - Excluded via `.upshiftrc.json`: `eslint`, `@typescript-eslint/*`, `typescript`
+            - Gate: `npm run lint && npm run test:unit && npm run build` passed.
+            - Full scan JSON (before/after): workflow artifact `upshift-scan-reports`
