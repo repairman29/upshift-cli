@@ -29,17 +29,36 @@ export type MigrationTemplate = {
 
 const MIGRATIONS_DIR = "migrations";
 
-function getMigrationsDir(): string {
-  const cwd = process.cwd();
-  const fromCwd = path.join(cwd, MIGRATIONS_DIR);
-  if (existsSync(fromCwd)) return fromCwd;
-  try {
-    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", MIGRATIONS_DIR);
+/**
+ * Locate the migration templates shipped with the CLI, given the directory of the running module.
+ * The published build bundles everything into `dist/cli.js` (templates at `../migrations`), while
+ * source and tests run from `src/lib/` (templates at `../../migrations`).
+ */
+export function resolveBundledMigrationsDir(moduleDir: string): string | null {
+  for (const rel of ["..", path.join("..", "..")]) {
+    const dir = path.resolve(moduleDir, rel, MIGRATIONS_DIR);
     if (existsSync(dir)) return dir;
+  }
+  return null;
+}
+
+/**
+ * Directories to load templates from, lowest precedence first: the bundled templates, then the
+ * project's own `./migrations` (so local templates can add to or override bundled ones by id).
+ * A project `migrations/` folder holding unrelated files (e.g. DB migrations) must not hide the
+ * bundled templates; non-template JSON is skipped when loading.
+ */
+function getMigrationsDirs(): string[] {
+  const dirs: string[] = [];
+  try {
+    const bundled = resolveBundledMigrationsDir(path.dirname(fileURLToPath(import.meta.url)));
+    if (bundled) dirs.push(bundled);
   } catch {
     // ignore
   }
-  return fromCwd;
+  const fromCwd = path.resolve(process.cwd(), MIGRATIONS_DIR);
+  if (existsSync(fromCwd) && !dirs.includes(fromCwd)) dirs.push(fromCwd);
+  return dirs;
 }
 
 /** Load a migration template from a JSON file path (custom template). */
@@ -60,28 +79,32 @@ export function loadTemplateFromFile(filePath: string, cwd?: string): MigrationT
 
 /** List available migration templates (by package name or all). */
 export function listTemplates(packageName?: string): MigrationTemplate[] {
-  const dir = getMigrationsDir();
-  if (!existsSync(dir)) return [];
+  const byId = new Map<string, MigrationTemplate>();
 
-  const templates: MigrationTemplate[] = [];
-  const entries = readdirSync(dir, { withFileTypes: true });
-
-  for (const e of entries) {
-    if (!e.isFile() || !e.name.endsWith(".json")) continue;
-    const filePath = path.join(dir, e.name);
+  for (const dir of getMigrationsDirs()) {
+    let entries;
     try {
-      const raw = readFileSync(filePath, "utf8");
-      const t = JSON.parse(raw) as MigrationTemplate;
-      if (!t || typeof t !== "object" || !t.package || !t.steps || !Array.isArray(t.steps)) continue;
-      if (packageName && t.package !== packageName) continue;
-      const stem = path.basename(e.name, ".json");
-      templates.push({ ...t, id: stem });
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
-      // skip invalid
+      continue;
+    }
+    for (const e of entries) {
+      if (!e.isFile() || !e.name.endsWith(".json")) continue;
+      const filePath = path.join(dir, e.name);
+      try {
+        const raw = readFileSync(filePath, "utf8");
+        const t = JSON.parse(raw) as MigrationTemplate;
+        if (!t || typeof t !== "object" || !t.package || !t.steps || !Array.isArray(t.steps)) continue;
+        if (packageName && t.package !== packageName) continue;
+        const stem = path.basename(e.name, ".json");
+        byId.set(stem, { ...t, id: stem });
+      } catch {
+        // skip invalid
+      }
     }
   }
 
-  return templates;
+  return [...byId.values()];
 }
 
 /** Find a template for a package by template id/name or optional version range (e.g. "18.x" -> "19.x"). */

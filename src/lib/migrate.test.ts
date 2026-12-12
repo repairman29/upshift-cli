@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { listTemplates, findTemplate, loadTemplateFromFile, applyTemplate, type MigrationTemplate } from "./migrate.js";
+import {
+  listTemplates,
+  findTemplate,
+  loadTemplateFromFile,
+  applyTemplate,
+  resolveBundledMigrationsDir,
+  type MigrationTemplate,
+} from "./migrate.js";
 import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "fs";
 import path from "path";
 import os from "os";
@@ -212,5 +219,50 @@ describe("applyTemplate", () => {
     expect(readFileSync(nodeModulesFile, "utf8")).toBe(initialIgnored);
     expect(readFileSync(gitFile, "utf8")).toBe(initialIgnored);
     expect(readFileSync(distFile, "utf8")).toBe(initialIgnored);
+  });
+});
+
+describe("bundled template discovery", () => {
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..");
+  const bundledDir = path.join(repoRoot, "migrations");
+  const originalCwd = process.cwd();
+  const tmpDir = path.join(os.tmpdir(), `upshift-template-discovery-test-${Date.now()}`);
+
+  beforeEach(() => {
+    mkdirSync(path.join(tmpDir, "migrations"), { recursive: true });
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("finds the shipped templates from the bundled dist/ layout and from src/lib/", () => {
+    // tsup bundles the CLI into dist/cli.js, so the module dir is <pkg>/dist at runtime.
+    expect(resolveBundledMigrationsDir(path.join(repoRoot, "dist"))).toBe(bundledDir);
+    expect(resolveBundledMigrationsDir(path.join(repoRoot, "src", "lib"))).toBe(bundledDir);
+    expect(resolveBundledMigrationsDir(path.join(tmpDir, "a", "b", "c"))).toBeNull();
+  });
+
+  it("still finds bundled templates when the project has its own unrelated migrations/ folder", () => {
+    writeFileSync(
+      path.join(tmpDir, "migrations", "001_create_users.json"),
+      JSON.stringify({ up: "CREATE TABLE users" })
+    );
+    process.chdir(tmpDir);
+
+    expect(listTemplates("react").map((t) => t.id)).toContain("react-18-19");
+    expect(findTemplate("next")?.id).toBe("next-13-14");
+  });
+
+  it("merges project-local templates with bundled ones, local overriding by id", () => {
+    const local = { name: "local", package: "react", steps: [{ id: "s", description: "d", find: "a", replace: "b" }] };
+    writeFileSync(path.join(tmpDir, "migrations", "react-18-19.json"), JSON.stringify(local));
+    writeFileSync(path.join(tmpDir, "migrations", "acme-1-2.json"), JSON.stringify({ ...local, package: "acme" }));
+    process.chdir(tmpDir);
+
+    expect(listTemplates("react").find((t) => t.id === "react-18-19")?.name).toBe("local");
+    expect(listTemplates("acme").map((t) => t.id)).toEqual(["acme-1-2"]);
+    expect(listTemplates("vue").map((t) => t.id)).toContain("vue-2-3");
   });
 });
