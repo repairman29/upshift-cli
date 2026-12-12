@@ -6,12 +6,13 @@
  * formatted Markdown ready for CHANGELOG.md or a GitHub release.
  */
 import { Command } from "commander";
-import chalk from "chalk";
+import chalk, { chalkStderr } from "chalk";
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
+import "../lib/color.js";
 
-interface Commit {
+export interface Commit {
   hash: string;
   type: string;
   scope?: string;
@@ -33,6 +34,79 @@ const TYPE_LABELS: Record<string, string> = {
   style: "Style",
   revert: "Reverts",
 };
+
+/** Parse one `hash|||subject` line from {@link gitLogRange} as a Conventional Commit. */
+export function parseCommitLine(line: string): Commit {
+  const [hash, ...subjectParts] = line.split("|||");
+  const subject = subjectParts.join("|||").trim();
+  const shortHash = hash.trim().slice(0, 7);
+
+  // Conventional Commits: type(scope)!: message
+  const match = subject.match(/^(\w+)(\(([^)]+)\))?(!)?\s*:\s*(.+)$/);
+  if (match) {
+    const [, type, , scope, bang, message] = match;
+    return { hash: shortHash, type: type.toLowerCase(), scope, message, breaking: !!bang };
+  }
+  // Non-conventional commit — categorize as chore
+  return { hash: shortHash, type: "chore", message: subject, breaking: false };
+}
+
+/**
+ * Make free text safe for a Markdown list item without destroying intended formatting: `<` and `>`
+ * outside inline code spans become entities (so `add <Select> prop` isn't swallowed as an HTML tag
+ * by GitHub), and a leading `#` or `>` can't turn the bullet into a heading/quote. Backtick code
+ * spans are left untouched.
+ */
+export function escapeMarkdownInline(text: string): string {
+  return text
+    .split(/(`[^`]*`)/)
+    .map((part, i) => (i % 2 === 1 ? part : part.replace(/</g, "&lt;").replace(/>/g, "&gt;")))
+    .join("");
+}
+
+function renderCommit(c: Commit): string {
+  const scope = c.scope ? `**${escapeMarkdownInline(c.scope)}:** ` : "";
+  return `- ${scope}${escapeMarkdownInline(c.message)} ([${c.hash}])`;
+}
+
+/** Render the CHANGELOG Markdown section for a list of parsed commits. */
+export function renderReleaseMarkdown(version: string, date: string, commits: Commit[]): string {
+  const lines: string[] = [];
+  lines.push(`## ${version} (${date})`);
+  lines.push("");
+
+  const breaking = commits.filter((c) => c.breaking);
+  if (breaking.length > 0) {
+    lines.push("### ⚠ Breaking Changes");
+    lines.push("");
+    for (const c of breaking) lines.push(renderCommit(c));
+    lines.push("");
+  }
+
+  const grouped = new Map<string, Commit[]>();
+  for (const commit of commits) {
+    if (commit.breaking) continue; // already listed under Breaking Changes
+    if (!grouped.has(commit.type)) grouped.set(commit.type, []);
+    grouped.get(commit.type)!.push(commit);
+  }
+
+  const orderedTypes = [...TYPE_ORDER, ...[...grouped.keys()].filter((t) => !TYPE_ORDER.includes(t))];
+  for (const type of orderedTypes) {
+    const typeCommits = grouped.get(type);
+    // Skip empty groups — previously a type whose commits were all breaking still printed a bare
+    // "### Features" heading with no bullets under it.
+    if (!typeCommits?.length) continue;
+    if (type === "chore" && typeCommits.every((c) => c.message.includes("Co-Authored"))) continue;
+
+    const label = TYPE_LABELS[type] ?? type.charAt(0).toUpperCase() + type.slice(1);
+    lines.push(`### ${label}`);
+    lines.push("");
+    for (const c of typeCommits) lines.push(renderCommit(c));
+    lines.push("");
+  }
+
+  return lines.join("\n");
+}
 
 /**
  * `git log <from>..<to>` as "hash|||subject" lines. Refs are passed as a single argv entry with no
@@ -107,33 +181,22 @@ export function releaseCommand(): Command {
         const logOutput = gitLogRange(cwd, fromRef, toRef);
 
         if (!logOutput) {
+          if (options.json) {
+            // Keep `--json` output parseable even for an empty range (was plain text on stdout).
+            process.stdout.write(
+              JSON.stringify(
+                { version, from: fromRef, to: toRef, total: 0, breaking: 0, commits: [], grouped: {} },
+                null,
+                2
+              ) + "\n"
+            );
+            return;
+          }
           console.log(chalk.gray(`No commits found between ${fromRef} and ${toRef}.`));
           return;
         }
 
-        const rawCommits = logOutput.split("\n").filter(Boolean);
-        const commits: Commit[] = [];
-
-        for (const line of rawCommits) {
-          const [hash, ...subjectParts] = line.split("|||");
-          const subject = subjectParts.join("|||").trim();
-
-          // Parse Conventional Commits: type(scope)!: message
-          const match = subject.match(/^(\w+)(\(([^)]+)\))?(!)?\s*:\s*(.+)$/);
-          if (match) {
-            const [, type, , scope, bang, message] = match;
-            commits.push({
-              hash: hash.slice(0, 7),
-              type: type.toLowerCase(),
-              scope,
-              message,
-              breaking: !!bang,
-            });
-          } else {
-            // Non-conventional commit — categorize as chore
-            commits.push({ hash: hash.slice(0, 7), type: "chore", message: subject, breaking: false });
-          }
-        }
+        const commits: Commit[] = logOutput.split("\n").filter(Boolean).map(parseCommitLine);
 
         // Group by type
         const grouped = new Map<string, Commit[]>();
@@ -163,41 +226,7 @@ export function releaseCommand(): Command {
           return;
         }
 
-        // Build Markdown
-        const lines: string[] = [];
-        const date = new Date().toISOString().slice(0, 10);
-        lines.push(`## ${version} (${date})`);
-        lines.push("");
-
-        if (breaking.length > 0) {
-          lines.push("### ⚠ Breaking Changes");
-          lines.push("");
-          for (const c of breaking) {
-            const scope = c.scope ? `**${c.scope}:** ` : "";
-            lines.push(`- ${scope}${c.message} ([${c.hash}])`);
-          }
-          lines.push("");
-        }
-
-        const orderedTypes = [...TYPE_ORDER, ...[...grouped.keys()].filter((t) => !TYPE_ORDER.includes(t))];
-
-        for (const type of orderedTypes) {
-          const typeCommits = grouped.get(type);
-          if (!typeCommits?.length) continue;
-          if (type === "chore" && typeCommits.every((c) => c.message.includes("Co-Authored"))) continue;
-
-          const label = TYPE_LABELS[type] ?? type.charAt(0).toUpperCase() + type.slice(1);
-          lines.push(`### ${label}`);
-          lines.push("");
-          for (const c of typeCommits) {
-            if (c.breaking) continue; // already in Breaking Changes
-            const scope = c.scope ? `**${c.scope}:** ` : "";
-            lines.push(`- ${scope}${c.message} ([${c.hash}])`);
-          }
-          lines.push("");
-        }
-
-        const markdown = lines.join("\n");
+        const markdown = renderReleaseMarkdown(version, new Date().toISOString().slice(0, 10), commits);
 
         if (options.output) {
           const outPath = path.resolve(options.output);
@@ -217,7 +246,7 @@ export function releaseCommand(): Command {
         // Human summary to stderr (so stdout stays clean for piping)
         if (!options.output) {
           process.stderr.write(
-            chalk.gray(`\n  ${commits.length} commits · ${breaking.length} breaking · from ${fromRef}\n\n`)
+            chalkStderr.gray(`\n  ${commits.length} commits · ${breaking.length} breaking · from ${fromRef}\n\n`)
           );
         }
       } catch (err) {

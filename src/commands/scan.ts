@@ -2,6 +2,8 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { runScan } from "../lib/scan.js";
 import { validateOrExit, fsPathSchema, webhookUrlSchema } from "../lib/validate.js";
+// Applies NO_COLOR to the shared chalk instance for every command (scan is loaded first by cli.ts).
+import "../lib/color.js";
 
 export function scanCommand(): Command {
   const command = new Command("scan");

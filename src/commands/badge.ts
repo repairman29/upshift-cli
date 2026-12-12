@@ -2,7 +2,45 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { isMajorBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
-import { runScanForSuggest } from "../lib/scan.js";
+import { runScanForSuggest, type VulnerabilitySummary } from "../lib/scan.js";
+import "../lib/color.js";
+
+export const BADGE_STYLES = ["flat", "flat-square", "for-the-badge", "plastic", "social"] as const;
+
+/**
+ * Escape text for a shields.io static badge path segment (`/badge/<label>-<message>-<color>`).
+ * Shields treats a single `-` as the segment separator and `_` as a space, so literal dashes and
+ * underscores must be doubled *before* percent-encoding. Without this, `--label dev-deps` produced
+ * a badge reading "dev" with the message "deps-95/100 A".
+ */
+export function shieldsEscape(text: string): string {
+  return encodeURIComponent(text.replace(/-/g, "--").replace(/_/g, "__"));
+}
+
+/** Escape text used as Markdown image alt text (`![alt](url)`). */
+export function escapeMarkdownAlt(text: string): string {
+  return text.replace(/[\\[\]]/g, (c) => `\\${c}`).replace(/[\r\n]+/g, " ");
+}
+
+/** Escape text used inside a double-quoted HTML attribute. */
+export function escapeHtmlAttr(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+export function buildBadge(opts: { label: string; style: string; score: number; grade: string; color: string }): {
+  url: string;
+  markdown: string;
+  html: string;
+} {
+  const label = shieldsEscape(opts.label);
+  const message = shieldsEscape(`${opts.score}/100 ${opts.grade}`);
+  const url = `https://img.shields.io/badge/${label}-${message}-${opts.color}?style=${encodeURIComponent(opts.style)}`;
+  return {
+    url,
+    markdown: `![${escapeMarkdownAlt(opts.label)}](${url})`,
+    html: `<img src="${escapeHtmlAttr(url)}" alt="${escapeHtmlAttr(opts.label)}" />`,
+  };
+}
 
 export function badgeCommand(): Command {
   return new Command("badge")
@@ -11,6 +49,10 @@ export function badgeCommand(): Command {
     .option("--style <style>", "Badge style: flat | flat-square | for-the-badge", "flat")
     .option("--label <label>", "Badge label", "dependencies")
     .action(async (options) => {
+      if (!(BADGE_STYLES as readonly string[]).includes(options.style)) {
+        console.error(chalk.red(`Invalid --style "${options.style}". Use one of: ${BADGE_STYLES.join(", ")}.`));
+        process.exit(1);
+      }
       const spinner = ora("Computing health score...").start();
 
       try {
@@ -24,12 +66,11 @@ export function badgeCommand(): Command {
 
         const { score, grade, color } = computeBadgeScore(data.outdated, data.vulnerabilities);
 
-        const label = encodeURIComponent(options.label);
-        const message = encodeURIComponent(`${score}/100 ${grade}`);
-        const shieldsUrl = `https://img.shields.io/badge/${label}-${message}-${color}?style=${options.style}`;
-
-        const markdown = `![${options.label}](${shieldsUrl})`;
-        const html = `<img src="${shieldsUrl}" alt="${options.label}" />`;
+        const {
+          url: shieldsUrl,
+          markdown,
+          html,
+        } = buildBadge({ label: options.label, style: options.style, score, grade, color });
 
         console.log("");
         console.log(chalk.bold("  Dependency Health Badge"));
@@ -56,13 +97,40 @@ export function badgeCommand(): Command {
     });
 }
 
-function computeBadgeScore(
+const SEVERITIES = ["info", "low", "moderate", "high", "critical"] as const;
+
+/**
+ * Total and critical vulnerability counts from a scan's {@link VulnerabilitySummary}.
+ * Sums the per-severity buckets only (npm's audit metadata also carries a `total` key, which must
+ * not be added again), ignores non-numeric/negative values, and falls back to counting `items`
+ * when the audit reported no per-severity counts.
+ */
+export function badgeVulnCounts(vulns: VulnerabilitySummary | null | undefined): {
+  total: number;
+  critical: number;
+} {
+  if (!vulns) return { total: 0, critical: 0 };
+  const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+  const counts = vulns.counts ?? {};
+  const critical = n(counts.critical);
+  const total = SEVERITIES.reduce((sum, sev) => sum + n(counts[sev]), 0);
+  if (total === 0 && vulns.items?.length) {
+    return {
+      total: vulns.items.length,
+      critical: vulns.items.filter((i) => i.severity === "critical").length,
+    };
+  }
+  return { total: Math.max(total, critical), critical };
+}
+
+export function computeBadgeScore(
   outdated: Array<{ current: string; latest: string }>,
-  vulns: any
+  vulns: VulnerabilitySummary | null | undefined
 ): { score: number; grade: string; color: string } {
   let score = 100;
-  const vulnCount = vulns?.totalCount ?? vulns?.vulnerabilityCount ?? 0;
-  const criticalCount = vulns?.criticalCount ?? 0;
+  // Previously this read `totalCount`/`criticalCount`, which VulnerabilitySummary does not have,
+  // so vulnerabilities never affected the badge.
+  const { total: vulnCount, critical: criticalCount } = badgeVulnCounts(vulns);
 
   let majorOutdated = 0;
   for (const pkg of outdated) {
@@ -73,7 +141,7 @@ function computeBadgeScore(
   score -= Math.min(20, (vulnCount - criticalCount) * 5);
   score -= Math.min(20, majorOutdated * 4);
   score -= Math.min(10, Math.floor((outdated.length - majorOutdated) * 0.5));
-  score = Math.max(0, Math.round(score));
+  score = Math.min(100, Math.max(0, Math.round(score)));
 
   const grade = score >= 90 ? "A" : score >= 75 ? "B" : score >= 60 ? "C" : score >= 40 ? "D" : "F";
   const color =
