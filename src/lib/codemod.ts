@@ -384,16 +384,16 @@ async function applyReplaceMemberCall(
   transform: ASTTransform,
   filePath: string,
   fixes: ASTCodeFix[],
-  project: import("ts-morph").Project
+  _project: import("ts-morph").Project
 ): Promise<void> {
   const callsToReplace: Array<{
     node: import("ts-morph").CallExpression;
     line: number;
     originalText: string;
-    replacement: string;
   }> = [];
 
-  // Collect first, then replace (avoid modifying tree while traversing)
+  // Collect first, then replace (avoid modifying tree while traversing).
+  // forEachDescendant is pre-order, so an inner (nested) call always comes after its enclosing call.
   sf.forEachDescendant((node) => {
     if (node.getKindName() !== "CallExpression") return;
     const call = node as import("ts-morph").CallExpression;
@@ -403,34 +403,27 @@ async function applyReplaceMemberCall(
     const pae = expr as import("ts-morph").PropertyAccessExpression;
 
     if (pae.getExpression().getText() === transform.objectName && pae.getName() === transform.propertyName) {
-      const args = call.getArguments().map((a) => a.getText());
-      let replacement = transform.newExpression!;
-
-      // Replace {arg0}, {arg1}, ... placeholders with actual argument text
-      args.forEach((arg, i) => {
-        replacement = replacement.replace(new RegExp(`\\{arg${i}\\}`, "g"), arg);
-      });
-
-      // Replace any remaining unfilled placeholders with empty string
-      replacement = replacement.replace(/\{arg\d+\}/g, "");
-
       callsToReplace.push({
         node: call,
         line: call.getStartLineNumber(),
         originalText: call.getText(),
-        replacement,
       });
     }
   });
 
-  // Replace in reverse order to preserve positions
+  // Replace innermost-first (reverse pre-order). The replacement is built from the *current* argument
+  // text so that nested matches (e.g. `obj.m(obj.m(1, 2), 3)`) are transformed too, instead of the outer
+  // call re-inserting the stale, untransformed inner call.
   for (const item of callsToReplace.reverse()) {
-    item.node.replaceWithText(item.replacement);
+    if (item.node.wasForgotten()) continue;
+    const args = item.node.getArguments().map((a) => a.getText());
+    const replacement = fillArgPlaceholders(transform.newExpression!, args);
+    item.node.replaceWithText(replacement);
     fixes.push({
       file: filePath,
       line: item.line,
       original: item.originalText,
-      replacement: item.replacement,
+      replacement,
       description: transform.description,
       mode: "ast",
     });
@@ -460,4 +453,13 @@ async function applyReplaceMemberCall(
       }
     }
   }
+}
+
+/**
+ * Substitute `{argN}` placeholders in a replace-member-call template with the original argument text.
+ * Unfilled placeholders become empty strings. Uses a replacer function so `$&`, `$1`, `` $` `` etc. inside
+ * argument text are inserted literally rather than interpreted as RegExp replacement patterns.
+ */
+export function fillArgPlaceholders(template: string, args: string[]): string {
+  return template.replace(/\{arg(\d+)\}/g, (_m, idx: string) => args[Number(idx)] ?? "");
 }

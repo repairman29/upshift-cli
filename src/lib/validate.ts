@@ -40,7 +40,15 @@ export const fsPathSchema = z
 export const webhookUrlSchema = z
   .string()
   .url("Must be a valid URL")
-  .refine((u) => u.startsWith("https://") || u.startsWith("http://"), "Webhook URL must use http or https");
+  .refine((u) => {
+    // Schemes are case-insensitive (RFC 3986), so compare the parsed protocol, not the raw prefix.
+    try {
+      const { protocol } = new URL(u);
+      return protocol === "https:" || protocol === "http:";
+    } catch {
+      return false;
+    }
+  }, "Webhook URL must use http or https");
 
 /** Org ID: UUID format */
 export const orgIdSchema = z.string().uuid("UPSHIFT_ORG must be a UUID");

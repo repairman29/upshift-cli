@@ -3,10 +3,10 @@ import ora from "ora";
 import { checkbox, select, confirm } from "@inquirer/prompts";
 import { existsSync, readFileSync } from "fs";
 import path from "path";
-import semver from "semver";
 import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
 import { runTests as runProjectTests } from "./package-manager.js";
+import { getUpgradeType } from "./version-bump-kind.js";
 
 export type InteractiveOptions = {
   cwd: string;
@@ -136,18 +136,46 @@ export async function runInteractive(options: InteractiveOptions): Promise<void>
 
 async function getOutdatedPackages(cwd: string): Promise<Omit<PackageInfo, "hasVuln">[]> {
   const result = await runCommand("npm", ["outdated", "--json"], cwd, [0, 1]);
-  const stdout = result.stdout.trim();
-  if (!stdout) return [];
+  return parseOutdatedJson(result.stdout);
+}
 
-  const parsed = JSON.parse(stdout) as Record<string, { current: string; wanted: string; latest: string }>;
+/**
+ * Parse `npm outdated --json` output. Tolerates:
+ * - empty output (nothing outdated),
+ * - entries missing `current` (declared but not installed) or `latest`/`wanted`,
+ * - npm's `{ "error": { ... } }` payload and non-JSON output (clear error instead of a raw SyntaxError).
+ * Workspace/monorepo output where a value is an array of per-location entries uses the first entry.
+ */
+export function parseOutdatedJson(stdout: string): Omit<PackageInfo, "hasVuln">[] {
+  const trimmed = stdout.trim();
+  if (!trimmed) return [];
 
-  return Object.entries(parsed).map(([name, info]) => ({
-    name,
-    current: info.current,
-    wanted: info.wanted,
-    latest: info.latest,
-    upgradeType: getUpgradeType(info.current, info.latest),
-  }));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error("Could not parse `npm outdated --json` output (is npm installed and the project valid?).");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+
+  const record = parsed as Record<string, unknown>;
+  if (record.error && typeof record.error === "object") {
+    const summary = (record.error as { summary?: unknown }).summary;
+    throw new Error(`npm outdated failed: ${typeof summary === "string" && summary ? summary : "unknown error"}`);
+  }
+
+  const out: Omit<PackageInfo, "hasVuln">[] = [];
+  for (const [name, raw] of Object.entries(record)) {
+    const info = (Array.isArray(raw) ? raw[0] : raw) as
+      { current?: unknown; wanted?: unknown; latest?: unknown } | undefined;
+    if (!info || typeof info !== "object") continue;
+    const latest = typeof info.latest === "string" ? info.latest : "";
+    if (!latest) continue;
+    const current = typeof info.current === "string" && info.current ? info.current : "MISSING";
+    const wanted = typeof info.wanted === "string" && info.wanted ? info.wanted : latest;
+    out.push({ name, current, wanted, latest, upgradeType: getUpgradeType(current, latest) });
+  }
+  return out;
 }
 
 async function getVulnerablePackages(cwd: string): Promise<Set<string>> {
@@ -164,17 +192,6 @@ async function getVulnerablePackages(cwd: string): Promise<Set<string>> {
   } catch {
     return new Set();
   }
-}
-
-function getUpgradeType(current: string, target: string): "major" | "minor" | "patch" {
-  const currentClean = semver.coerce(current)?.version;
-  const targetClean = semver.coerce(target)?.version;
-
-  if (!currentClean || !targetClean) return "major";
-
-  if (semver.major(targetClean) > semver.major(currentClean)) return "major";
-  if (semver.minor(targetClean) > semver.minor(currentClean)) return "minor";
-  return "patch";
 }
 
 async function selectPackages(packages: PackageInfo[]): Promise<PackageInfo[]> {
@@ -268,10 +285,15 @@ async function upgradePackages(cwd: string, packages: PackageInfo[], useAI: bool
   console.log(chalk.gray("\n  Done! Run `upshift rollback` to undo changes.\n"));
 }
 
-function getTestScript(cwd: string): string | null {
+export function getTestScript(cwd: string): string | null {
   const packageJsonPath = path.join(cwd, "package.json");
   if (!existsSync(packageJsonPath)) return null;
-  const raw = readFileSync(packageJsonPath, "utf8");
-  const pkg = JSON.parse(raw) as { scripts?: Record<string, string> };
-  return pkg.scripts?.test ?? null;
+  try {
+    const pkg = JSON.parse(readFileSync(packageJsonPath, "utf8")) as { scripts?: Record<string, unknown> };
+    const test = pkg?.scripts?.test;
+    return typeof test === "string" && test.trim() ? test : null;
+  } catch {
+    // Malformed package.json: don't crash the summary step, just skip the test prompt.
+    return null;
+  }
 }

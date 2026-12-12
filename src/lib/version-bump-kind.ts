@@ -1,12 +1,16 @@
 import semver from "semver";
 
-/** Classify semver delta between locked/current and target versions (used by plan and tests). */
+/**
+ * Classify semver delta between locked/current and target versions (used by plan and tests).
+ * Any change in the major component (including a downgrade, e.g. 2.0.0 → 1.9.0) is "major";
+ * a minor-component change within the same major (either direction) is "minor".
+ */
 export function getUpgradeType(current: string, target: string): "major" | "minor" | "patch" {
   const c = semver.coerce(current)?.version;
   const t = semver.coerce(target)?.version;
   if (!c || !t) return "major";
-  if (semver.major(t) > semver.major(c)) return "major";
-  if (semver.minor(t) > semver.minor(c)) return "minor";
+  if (semver.major(t) !== semver.major(c)) return "major";
+  if (semver.minor(t) !== semver.minor(c)) return "minor";
   return "patch";
 }
 
