@@ -12,6 +12,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
+import { fetchWithTimeout } from "../lib/http.js";
 
 interface NpmVersionData {
   version: string;
@@ -213,7 +214,7 @@ export function compareCommand(): Command {
 
 async function fetchVersionData(pkg: string, version: string): Promise<NpmVersionData | null> {
   try {
-    const res = await fetch(`https://registry.npmjs.org/${pkg}/${version}`);
+    const res = await fetchWithTimeout(`https://registry.npmjs.org/${pkg}/${version}`);
     if (!res.ok) return null;
     return (await res.json()) as NpmVersionData;
   } catch {
@@ -224,7 +225,7 @@ async function fetchVersionData(pkg: string, version: string): Promise<NpmVersio
 async function fetchWeeklyDownloads(pkg: string, _version: string): Promise<NpmDownloads | null> {
   // npm downloads API doesn't filter by version — returns total package downloads
   try {
-    const res = await fetch(`https://api.npmjs.org/downloads/point/last-week/${pkg}`);
+    const res = await fetchWithTimeout(`https://api.npmjs.org/downloads/point/last-week/${pkg}`);
     if (!res.ok) return null;
     return (await res.json()) as NpmDownloads;
   } catch {

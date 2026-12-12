@@ -6,6 +6,8 @@ import semver from "semver";
 import { runCommand } from "./exec.js";
 import { consumeCredit } from "./credits.js";
 import { detectEcosystem } from "./ecosystem.js";
+import { fetchWithTimeout } from "./http.js";
+import { findDeclaredPythonVersion } from "./python-manifest.js";
 
 export type ExplainOptions = {
   cwd: string;
@@ -209,6 +211,28 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Version of `gem` from Gemfile.lock (resolved) or the Gemfile constraint; null if absent/unreadable. */
+export function findDeclaredGemVersion(cwd: string, gem: string): string | null {
+  const name = escapeRe(gem);
+  try {
+    const lock = path.join(cwd, "Gemfile.lock");
+    if (existsSync(lock)) {
+      const m = readFileSync(lock, "utf8").match(new RegExp(`^ {4}${name} \\(([^)\\s]+)\\)`, "m"));
+      if (m) return m[1];
+    }
+    const gemfile = path.join(cwd, "Gemfile");
+    if (existsSync(gemfile)) {
+      const m = readFileSync(gemfile, "utf8").match(
+        new RegExp(`^\\s*gem\\s+["']${name}["']\\s*,\\s*["'][~><=!\\s]*([^"']+)["']`, "m")
+      );
+      if (m) return m[1].trim();
+    }
+  } catch {
+    // unreadable manifest
+  }
+  return null;
+}
+
 /** Python: version delta, optional changelog/risk/AI, upgrade hint. */
 async function runExplainPython(options: ExplainOptions): Promise<void> {
   const spinner = ora(`Explaining ${options.packageName} (Python)...`).start();
@@ -224,27 +248,19 @@ async function runExplainPython(options: ExplainOptions): Promise<void> {
         const match = result.stdout.match(/^Version:\s*(.+)$/m);
         currentVersion = match ? match[1].trim() : null;
       } catch {
-        const reqPath = path.join(options.cwd, "requirements.txt");
-        const pyPath = path.join(options.cwd, "pyproject.toml");
-        if (existsSync(reqPath)) {
-          const raw = readFileSync(reqPath, "utf8");
-          const re = new RegExp(`^${options.packageName}==([^\\s]+)`, "m");
-          const m = raw.match(re);
-          currentVersion = m ? m[1] : null;
-        }
-        if (!currentVersion && existsSync(pyPath)) {
-          const raw = readFileSync(pyPath, "utf8");
-          const re = new RegExp(`"${options.packageName}"\\s*[:=]\\s*"([^"]+)"`, "m");
-          const m = raw.match(re);
-          currentVersion = m ? m[1] : null;
-        }
+        // pip not installed
       }
+    }
+    // Fall back to the manifest whenever pip did not know the package — not only when pip is
+    // missing. `pip show` exits 1 for a package outside the active env (the usual CI case).
+    if (!currentVersion) {
+      currentVersion = findDeclaredPythonVersion(options.cwd, options.packageName);
     }
 
     let targetVersion = options.toVersion ?? null;
     let pypiInfo: { project_urls?: Record<string, string> } = {};
     try {
-      const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(options.packageName)}/json`, {
+      const res = await fetchWithTimeout(`https://pypi.org/pypi/${encodeURIComponent(options.packageName)}/json`, {
         headers: { Accept: "application/json" },
       });
       if (res.ok) {
@@ -331,22 +347,22 @@ async function runExplainRuby(options: ExplainOptions): Promise<void> {
         const match = result.stdout.match(/^\s*\*?\s*[\w-]+\s+\(([^)]+)\)/m) || result.stdout.match(/[\d]+\.[\d.]+/);
         currentVersion = match ? (match[1] ?? match[0]).trim() : null;
       } catch {
-        const gemfile = path.join(options.cwd, "Gemfile");
-        if (existsSync(gemfile)) {
-          const raw = readFileSync(gemfile, "utf8");
-          const re = new RegExp(`gem\\s+["']${options.packageName}["']\\s*,\\s*["']([^"']+)["']`, "m");
-          const m = raw.match(re);
-          currentVersion = m ? m[1] : null;
-        }
+        // bundler not installed, or gem not in the bundle
       }
+    }
+    if (!currentVersion) {
+      currentVersion = findDeclaredGemVersion(options.cwd, options.packageName);
     }
 
     let targetVersion = options.toVersion ?? null;
     let gemInfo: { version?: string; homepage?: string; source_code_uri?: string; project_uri?: string } = {};
     try {
-      const res = await fetch(`https://rubygems.org/api/v1/gems/${encodeURIComponent(options.packageName)}.json`, {
-        headers: { Accept: "application/json" },
-      });
+      const res = await fetchWithTimeout(
+        `https://rubygems.org/api/v1/gems/${encodeURIComponent(options.packageName)}.json`,
+        {
+          headers: { Accept: "application/json" },
+        }
+      );
       if (res.ok) {
         const data = (await res.json()) as {
           version?: string;
@@ -616,7 +632,9 @@ async function getPackageInfo(
 
 async function getWeeklyDownloads(packageName: string): Promise<number> {
   try {
-    const res = await fetch(`https://api.npmjs.org/downloads/point/last-week/${encodeURIComponent(packageName)}`);
+    const res = await fetchWithTimeout(
+      `https://api.npmjs.org/downloads/point/last-week/${encodeURIComponent(packageName)}`
+    );
     if (!res.ok) return 0;
     const data = (await res.json()) as { downloads?: number };
     return data.downloads ?? 0;
@@ -689,7 +707,7 @@ export async function fetchChangelog(packageName: string, repository?: string): 
 
   // Try GitHub releases API first
   try {
-    const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/releases?per_page=5`, {
+    const res = await fetchWithTimeout(`https://api.github.com/repos/${owner}/${repo}/releases?per_page=5`, {
       headers: { Accept: "application/vnd.github.v3+json" },
     });
     if (res.ok) {
@@ -712,7 +730,7 @@ export async function fetchChangelog(packageName: string, repository?: string): 
 
   // Try raw CHANGELOG.md
   try {
-    const res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/CHANGELOG.md`);
+    const res = await fetchWithTimeout(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/CHANGELOG.md`);
     if (res.ok) {
       const text = await res.text();
       return text.slice(0, 2000) + (text.length > 2000 ? "\n..." : "");

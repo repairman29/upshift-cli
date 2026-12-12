@@ -8,6 +8,8 @@ import { existsSync, mkdirSync, readFileSync, copyFileSync, readdirSync } from "
 import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig } from "./config.js";
+import { hasPytestConfig, isPoetryProject } from "./python-manifest.js";
+import { isOnPath } from "./which.js";
 
 export type PythonUpgradeOptions = {
   cwd: string;
@@ -18,16 +20,28 @@ export type PythonUpgradeOptions = {
   skipTests?: boolean;
 };
 
-function detectPythonPackageManager(cwd: string): "pip" | "poetry" {
-  if (existsSync(path.join(cwd, "pyproject.toml"))) {
-    try {
-      runCommand("poetry", ["--version"], cwd, [0]);
-      return "poetry";
-    } catch {
-      // fallback to pip
-    }
+/**
+ * Poetry only when the project is a Poetry project (poetry.lock or [tool.poetry]) AND poetry is
+ * installed. A bare pyproject.toml is PEP 621 / hatch / uv / setuptools just as often.
+ * Synchronous PATH lookup: the previous un-awaited `runCommand("poetry", ...)` probe could never
+ * fail inside try/catch (so pip projects were treated as poetry) and leaked an unhandled
+ * rejection (spawn ENOENT) when poetry was not installed.
+ */
+export function detectPythonPackageManager(cwd: string): "pip" | "poetry" {
+  return isPoetryProject(cwd) && isOnPath("poetry") ? "poetry" : "pip";
+}
+
+/** The command (argv) that upgrades `packageName`, honouring an explicit target version. */
+export function buildPythonUpgradeCommand(
+  pm: "pip" | "poetry",
+  packageName: string,
+  targetVersion: string | null
+): string[] {
+  if (pm === "poetry") {
+    // `poetry update` never moves past the pyproject constraint, so it silently ignored --to.
+    return targetVersion ? ["poetry", "add", `${packageName}@^${targetVersion}`] : ["poetry", "update", packageName];
   }
-  return "pip";
+  return ["pip", "install", "-U", targetVersion ? `${packageName}==${targetVersion}` : packageName];
 }
 
 export function createBackupPython(cwd: string): string {
@@ -80,32 +94,9 @@ function tryRollbackPython(cwd: string, backupDir?: string): void {
   }
 }
 
-async function getCurrentVersionPython(cwd: string, packageName: string, pm: "pip" | "poetry"): Promise<string | null> {
+/** Latest version on the index, via `pip index versions` (null when offline / unknown). */
+async function getLatestVersionPip(packageName: string, cwd: string): Promise<string | null> {
   try {
-    if (pm === "poetry") {
-      const result = await runCommand("poetry", ["show", packageName], cwd, [0, 1]);
-      const m = result.stdout.match(/version\s*:\s*(\S+)/i) ?? result.stdout.match(/^(\S+)\s+(\S+)/);
-      return m ? (m[2] ?? m[1]) : null;
-    }
-    const result = await runCommand("pip", ["show", packageName], cwd, [0, 1]);
-    const m = result.stdout.match(/^Version:\s*(\S+)/m);
-    return m ? m[1] : null;
-  } catch {
-    return null;
-  }
-}
-
-async function getLatestVersionPython(packageName: string, cwd: string, pm: "pip" | "poetry"): Promise<string | null> {
-  try {
-    if (pm === "poetry") {
-      const result = await runCommand("poetry", ["show", packageName, "--latest"], cwd, [0, 1]);
-      const lines = result.stdout.trim().split("\n");
-      for (const line of lines) {
-        const m = line.match(/latest\s*:\s*(\S+)/i) ?? line.match(/\s+(\d+\.\d+\.\d+[\w.-]*)\s+(\d+\.\d+\.\d+)/);
-        if (m) return m[1] ?? m[2];
-      }
-      return null;
-    }
     const result = await runCommand("pip", ["index", "versions", packageName], cwd, [0, 1]);
     const m = result.stdout.match(/LATEST:\s*(\S+)/) ?? result.stdout.match(/\((\d+\.\d+\.\d+[^)]*)\)/);
     return m ? m[1] : null;
@@ -114,6 +105,12 @@ async function getLatestVersionPython(packageName: string, cwd: string, pm: "pip
   }
 }
 
+/**
+ * Test command for a Python project, or null when none can be run. Never spawns: the old
+ * un-awaited `pytest --version` probe always "succeeded", so a missing pytest made a good
+ * upgrade fail its tests (spawn ENOENT) and roll back. Also requires a real pytest signal, since
+ * `pytest` with nothing to collect exits 5 and would likewise trigger a rollback.
+ */
 export function getTestCommandPython(cwd: string): string[] | null {
   const config = loadConfig(cwd);
   const tc = config.testCommand;
@@ -121,24 +118,18 @@ export function getTestCommandPython(cwd: string): string[] | null {
     if (Array.isArray(tc)) return tc;
     return (tc as string).trim().split(/\s+/);
   }
-  if (existsSync(path.join(cwd, "pyproject.toml"))) {
+  const hasTests = hasPytestConfig(cwd) || existsSync(path.join(cwd, "tests")) || existsSync(path.join(cwd, "test"));
+  if (hasTests) {
+    if (detectPythonPackageManager(cwd) === "poetry") return ["poetry", "run", "pytest"];
+    if (isOnPath("pytest")) return ["pytest"];
+  }
+  const makefile = path.join(cwd, "Makefile");
+  if (existsSync(makefile) && isOnPath("make")) {
     try {
-      const raw = readFileSync(path.join(cwd, "pyproject.toml"), "utf8");
-      if (raw.includes("[tool.pytest") || raw.includes("pytest")) return ["poetry", "run", "pytest"];
-      return ["poetry", "run", "python", "-m", "pytest"];
+      if (/^test\s*:/m.test(readFileSync(makefile, "utf8"))) return ["make", "test"];
     } catch {
-      // ignore
+      // unreadable Makefile: no test command
     }
-  }
-  if (existsSync(path.join(cwd, "pytest.ini")) || existsSync(path.join(cwd, "setup.cfg"))) {
-    return ["pytest"];
-  }
-  try {
-    runCommand("pytest", ["--version"], cwd, [0]);
-    return ["pytest"];
-  } catch {
-    // try make test
-    if (existsSync(path.join(cwd, "Makefile"))) return ["make", "test"];
   }
   return null;
 }
@@ -149,44 +140,32 @@ export async function runPythonUpgrade(options: PythonUpgradeOptions): Promise<v
   const target = options.toVersion ?? "latest";
 
   let targetVersion: string | null = target === "latest" ? null : target;
-  try {
-    await getCurrentVersionPython(options.cwd, options.packageName, pm);
-    if (target === "latest") {
-      targetVersion = await getLatestVersionPython(options.packageName, options.cwd, pm);
-    }
-  } catch {
-    // continue
+  // poetry with no explicit --to: `poetry update` resolves the newest allowed version itself.
+  if (target === "latest" && pm === "pip") {
+    targetVersion = await getLatestVersionPip(options.packageName, options.cwd);
   }
-
-  const backupDir = createBackupPython(options.cwd);
+  const cmd = buildPythonUpgradeCommand(pm, options.packageName, targetVersion);
 
   if (options.dryRun) {
+    // Dry run must not touch the working tree (previously it created a backup directory).
     spinner.succeed("Dry run complete");
-    const cmd =
-      pm === "poetry"
-        ? `poetry update ${options.packageName}`
-        : `pip install -U ${options.packageName}${targetVersion ? `==${targetVersion}` : ""}`;
     process.stdout.write(
       [
         `Package manager: ${pm}`,
-        `Command: ${cmd}`,
-        `Backup dir: ${backupDir}`,
+        `Command: ${cmd.join(" ")}`,
+        "Backup: would be created in .upshift/backups",
         "Tests: pytest or config testCommand",
       ].join("\n") + "\n"
     );
     return;
   }
 
+  const backupDir = createBackupPython(options.cwd);
   try {
-    if (pm === "poetry") {
-      await runCommand("poetry", ["update", options.packageName], options.cwd);
-    } else {
-      const spec = targetVersion ? `${options.packageName}==${targetVersion}` : `${options.packageName}`;
-      await runCommand("pip", ["install", "-U", spec], options.cwd);
-    }
+    await runCommand(cmd[0], cmd.slice(1), options.cwd);
   } catch (err) {
     spinner.fail("Upgrade failed");
-    tryRollbackPython(options.cwd);
+    tryRollbackPython(options.cwd, backupDir);
     throw err;
   }
 
@@ -198,7 +177,7 @@ export async function runPythonUpgrade(options: PythonUpgradeOptions): Promise<v
       process.stdout.write(chalk.green("Tests passed.\n"));
     } catch {
       process.stdout.write(chalk.red("Tests failed. Rolling back.\n"));
-      tryRollbackPython(options.cwd);
+      tryRollbackPython(options.cwd, backupDir);
       throw new Error("Tests failed after upgrade");
     }
   } else if (!options.skipTests) {

@@ -6,6 +6,11 @@
  * No-op if URL is not set.
  */
 
+import { fetchWithTimeout } from "./http.js";
+
+/** Audit events are best-effort; never hold up the CLI on a slow ingest endpoint. */
+const AUDIT_TIMEOUT_MS = 5_000;
+
 export type AuditEventType = "upgrade" | "fix" | "scan_upload";
 
 export type AuditEventPayload = {
@@ -51,14 +56,20 @@ export async function emitAuditEvent(
 
   try {
     const token = process.env.UPSHIFT_API_TOKEN?.trim();
-    await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    // Bounded: this is awaited at the end of every upgrade, so a hung audit endpoint must not
+    // stall a run that already succeeded.
+    await fetchWithTimeout(
+      url,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
       },
-      body: JSON.stringify(payload),
-    });
+      AUDIT_TIMEOUT_MS
+    );
   } catch {
     // Fire-and-forget: do not throw
   }

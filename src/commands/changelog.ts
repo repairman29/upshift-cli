@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
+import { fetchWithTimeout, isTimeoutError } from "../lib/http.js";
 
 interface NpmPackageData {
   versions?: Record<string, { description?: string }>;
@@ -179,10 +180,16 @@ async function fetchGithubReleases(owner: string, repo: string, limit: number): 
   const token = process.env.GITHUB_TOKEN;
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(
-    `https://api.github.com/repos/${owner}/${repo}/releases?per_page=${Math.min(limit * 2, 30)}`,
-    { headers }
-  );
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(
+      `https://api.github.com/repos/${owner}/${repo}/releases?per_page=${Math.min(limit * 2, 30)}`,
+      { headers }
+    );
+  } catch (err) {
+    if (isTimeoutError(err)) throw new Error("GitHub API request timed out (check your network or proxy)");
+    throw err;
+  }
 
   if (res.status === 404) return [];
   if (!res.ok) throw new Error(`GitHub API returned ${res.status}`);

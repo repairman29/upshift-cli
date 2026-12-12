@@ -80,26 +80,27 @@ export async function getTestCommandRuby(cwd: string): Promise<string[] | null> 
 
 export async function runRubyUpgrade(options: RubyUpgradeOptions): Promise<void> {
   const spinner = ora(`Upgrading ${options.packageName} (Ruby)...`).start();
-  const backupDir = createBackupRuby(options.cwd);
 
   if (options.dryRun) {
+    // Dry run must not touch the working tree (previously it created a backup directory).
     spinner.succeed("Dry run complete");
     process.stdout.write(
       [
         "Package manager: bundler",
         `Command: bundle update ${options.packageName}`,
-        `Backup dir: ${backupDir}`,
+        "Backup: would be created in .upshift/backups",
         "Tests: bundle exec rspec or config testCommand",
       ].join("\n") + "\n"
     );
     return;
   }
 
+  const backupDir = createBackupRuby(options.cwd);
   try {
     await runCommand("bundle", ["update", options.packageName], options.cwd);
   } catch (err) {
     spinner.fail("Upgrade failed");
-    tryRollbackRuby(options.cwd);
+    tryRollbackRuby(options.cwd, backupDir);
     throw err;
   }
 
@@ -111,7 +112,7 @@ export async function runRubyUpgrade(options: RubyUpgradeOptions): Promise<void>
       process.stdout.write(chalk.green("Tests passed.\n"));
     } catch {
       process.stdout.write(chalk.red("Tests failed. Rolling back.\n"));
-      tryRollbackRuby(options.cwd);
+      tryRollbackRuby(options.cwd, backupDir);
       throw new Error("Tests failed after upgrade");
     }
   } else if (!options.skipTests) {
