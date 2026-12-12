@@ -157,11 +157,13 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
           `Backup files: ${backupFiles.map((f) => path.relative(options.cwd, f) || f).join(", ")}`,
           `Peer conflicts: ${peerConflicts.length === 0 ? "none detected" : peerConflicts.length}`,
           "Tests: " +
-            (customTestCommand
-              ? customTestCommand.join(" ")
-              : getTestScript(options.cwd)
-                ? `${packageManager} test`
-                : "not configured"),
+            (options.skipTests
+              ? "skipped (--skip-tests)"
+              : customTestCommand
+                ? customTestCommand.join(" ")
+                : getTestScript(options.cwd)
+                  ? `${packageManager} test`
+                  : "not configured"),
         ].join("\n") + "\n"
       );
       if (peerConflicts.length > 0) {
@@ -234,7 +236,11 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
 
     const testScript = getTestScript(options.cwd);
     let testsPassed = false;
-    if (customTestCommand || testScript) {
+    if (options.skipTests) {
+      process.stdout.write(
+        chalk.yellow("Skipping tests (--skip-tests); no automatic rollback if this upgrade breaks something.\n")
+      );
+    } else if (customTestCommand || testScript) {
       process.stdout.write(chalk.gray("Running tests...\n"));
       try {
         await runPmTests(options.cwd, packageManager);
