@@ -9,6 +9,16 @@ import chalk from "chalk";
 import { execSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
+import semver from "semver";
+
+/** Keep in sync with "engines.node" in package.json (the oldest Node the runtime deps support). */
+export const MIN_NODE_VERSION = "20.17.0";
+
+export function checkNodeVersion(version: string): Pick<Check, "status" | "detail"> {
+  const v = semver.coerce(version);
+  if (v && semver.gte(v, MIN_NODE_VERSION)) return { status: "ok", detail: `${version} — supported` };
+  return { status: "fail", detail: `${version} — Node ${MIN_NODE_VERSION}+ required` };
+}
 
 interface Check {
   name: string;
@@ -26,18 +36,7 @@ export function doctorCommand(): Command {
       const checks: Check[] = [];
 
       // 1. Node.js version
-      const nodeVersion = process.version;
-      const nodeMajor = parseInt(nodeVersion.slice(1), 10);
-      checks.push({
-        name: "Node.js version",
-        status: nodeMajor >= 18 ? "ok" : nodeMajor >= 16 ? "warn" : "fail",
-        detail:
-          nodeMajor >= 18
-            ? `${nodeVersion} — supported`
-            : nodeMajor >= 16
-              ? `${nodeVersion} — works but Node 18+ recommended`
-              : `${nodeVersion} — Node 18+ required`,
-      });
+      checks.push({ name: "Node.js version", ...checkNodeVersion(process.version) });
 
       // 2. Upshift CLI version
       try {
