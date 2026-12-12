@@ -41,7 +41,11 @@ Then run:
 upshift --help
 ```
 
+Requires **Node.js 20.17+**.
+
 ### From source (dev)
+
+Building from source needs **Node.js 22.18+** (for the build and test tooling).
 
 ```bash
 git clone https://github.com/repairman29/upshift-cli.git

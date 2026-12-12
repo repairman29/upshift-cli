@@ -14,11 +14,17 @@ jobs:
     name: Lint + unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The dev toolchain (vitest 5, tsup 9) needs Node >=22.18; users only need engines.node
+        # (>=20.17), which the runtime-min-node job below covers.
+        node-version: ["22", "24"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ matrix.node-version }}
           cache: npm
       - name: Install dependencies
         run: npm ci
@@ -33,3 +39,33 @@ jobs:
       - name: Smoke (bundled migration templates resolve outside the repo)
         working-directory: ${{ runner.temp }}
         run: node "$GITHUB_WORKSPACE/dist/cli.js" migrate react --list | grep -q "react-18-to-19"
+
+  runtime-min-node:
+    name: Installed CLI on oldest supported Node (20.17.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Build and pack
+        run: |
+          npm ci
+          npm run build
+          mkdir -p "$RUNNER_TEMP/pkg" "$RUNNER_TEMP/proj"
+          npm pack --pack-destination "$RUNNER_TEMP/pkg"
+      # Keep in sync with engines.node and MIN_NODE_VERSION in src/commands/doctor.ts.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.17.0"
+      - name: Install the tarball like a user and run it
+        working-directory: ${{ runner.temp }}/proj
+        run: |
+          node --version
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/pkg/upshift-cli-*.tgz
+          npx upshift --version
+          npx upshift doctor | grep -q "v20.17.0 — supported"
+          npx upshift migrate react --list | grep -q "react-18-to-19"

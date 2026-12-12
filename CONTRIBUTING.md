@@ -10,7 +10,7 @@ Thanks for your interest in contributing to Upshift! This document provides guid
    git clone https://github.com/YOUR_USERNAME/upshift-cli.git
    cd upshift-cli
    ```
-3. Install dependencies:
+3. Install dependencies (developing needs **Node 22.18+**, because the build and test tooling requires it; the published CLI itself runs on Node 20.17+):
    ```bash
    npm install
    ```
