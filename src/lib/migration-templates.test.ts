@@ -218,6 +218,25 @@ describe("other templates", () => {
     expect(t.note).toContain("before");
   });
 
+  it("eslint-8-9 pins ESLint 9 (latest is 10.x) and bumps @eslint/js to the same version", () => {
+    const t = load("eslint-8-9");
+    expect(t.package).toBe("eslint");
+    const pkgSteps = t.steps.filter((s) => s.package && s.version);
+    expect(pkgSteps.map((s) => s.package)).toEqual(["eslint", "@eslint/js"]);
+    for (const s of pkgSteps) expect(s.version).toMatch(/^9\.\d+\.\d+$/);
+    expect(pkgSteps[0].version).toBe(pkgSteps[1].version);
+    // The 8.57.1 stepping stone and the flat-config work are manual steps, listed before the bumps.
+    const ids = t.steps.map((s) => s.id);
+    expect(ids.indexOf("land-on-8-57")).toBeLessThan(ids.indexOf("eslint"));
+    expect(ids.indexOf("flat-config")).toBeLessThan(ids.indexOf("eslint"));
+    expect(stepKind(t.steps.find((s) => s.id === "land-on-8-57") as TemplateStep)).toBe("manual");
+    expect(t.steps.find((s) => s.id === "land-on-8-57")?.description).toContain("upshift upgrade eslint --to 8.57.1");
+  });
+
+  it("eslint-8-9 is the template listed for the eslint package", () => {
+    expect(listTemplates("eslint").map((t) => t.id)).toEqual(["eslint-8-9"]);
+  });
+
   it("next-13-14 has no no-op literal step and bumps next to 14.x", () => {
     const t = load("next-13-14") as MigrationTemplate;
     const metadata = t.steps.find((s) => s.id === "metadata-export") as TemplateStep;
