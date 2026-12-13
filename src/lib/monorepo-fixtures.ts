@@ -284,3 +284,97 @@ export const PNPM_WS_OUTDATED = {
     "web-push": { latest: "4.0.0", wanted: "3.6.7", isDeprecated: false, dependencyType: "dependencies" },
   },
 };
+
+/**
+ * npm workspace: `web` depends on its sibling `ui` by semver range (npm links it; the unrelated
+ * registry package "ui" is at 0.2.5) and pins ms 2.0.0; `ui` uses ms ^2.0.0; the root has dev tools.
+ */
+export const NPM_WS = {
+  root: { name: "root", private: true, workspaces: ["packages/*"], devDependencies: { typescript: "~5.4.5" } },
+  web: { name: "web", version: "1.0.0", dependencies: { ui: "^1.0.0", ms: "2.0.0", react: "^18.2.0" } },
+  ui: { name: "ui", version: "1.0.0", dependencies: { ms: "^2.0.0" } },
+};
+
+/** `npm install --package-lock-only` (npm 10) for NPM_WS, trimmed of resolved/integrity/license/bin/engines. */
+export const NPM_WS_LOCK = `
+{
+  "name": "root",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "root",
+      "workspaces": [
+        "packages/*"
+      ],
+      "devDependencies": {
+        "typescript": "~5.4.5"
+      }
+    },
+    "node_modules/js-tokens": {
+      "version": "4.0.0"
+    },
+    "node_modules/loose-envify": {
+      "version": "1.4.0",
+      "dependencies": {
+        "js-tokens": "^3.0.0 || ^4.0.0"
+      }
+    },
+    "node_modules/ms": {
+      "version": "2.1.3"
+    },
+    "node_modules/react": {
+      "version": "18.3.1",
+      "dependencies": {
+        "loose-envify": "^1.1.0"
+      }
+    },
+    "node_modules/typescript": {
+      "version": "5.4.5",
+      "dev": true
+    },
+    "node_modules/ui": {
+      "link": true
+    },
+    "node_modules/web": {
+      "link": true
+    },
+    "packages/ui": {
+      "version": "1.0.0",
+      "dependencies": {
+        "ms": "^2.0.0"
+      }
+    },
+    "packages/web": {
+      "version": "1.0.0",
+      "dependencies": {
+        "ms": "2.0.0",
+        "react": "^18.2.0",
+        "ui": "^1.0.0"
+      }
+    },
+    "packages/web/node_modules/ms": {
+      "version": "2.0.0"
+    }
+  }
+}
+`;
+
+/** Registry metadata for NPM_WS. "ui" is someone else's package that happens to share the workspace's name. */
+export const NPM_WS_REGISTRY: Record<string, { latest: string; versions: string[] }> = {
+  ms: { latest: "2.1.3", versions: ["2.0.0", "2.1.2", "2.1.3"] },
+  react: { latest: "19.3.1", versions: ["18.2.0", "18.3.1", "19.0.0", "19.3.1"] },
+  typescript: { latest: "7.0.2", versions: ["5.4.5", "5.5.0", "6.0.0", "7.0.2"] },
+  ui: { latest: "0.2.5", versions: ["0.2.4", "0.2.5"] },
+};
+
+/**
+ * Real `npm outdated --json` (npm 10) in `packages/web` once installed: `ui` is the linked sibling
+ * (current 1.0.0) compared with the registry's unrelated "ui" 0.2.5. Before installing, the same
+ * command printed `{}` in every workspace package and at the root.
+ */
+export const NPM_WS_WEB_OUTDATED_INSTALLED = {
+  ms: { current: "2.0.0", wanted: "2.0.0", latest: "2.1.3", dependent: "web" },
+  react: { current: "18.3.1", wanted: "18.3.1", latest: "19.3.1", dependent: "web" },
+  ui: { current: "1.0.0", wanted: "0.2.5", latest: "0.2.5", dependent: "web" },
+};

@@ -29,6 +29,10 @@ Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI c
 - **An unreachable npm downloads API no longer inflates `plan`/`explain --risk` risk.** A failed lookup counted as "Low popularity (0 weekly downloads)" and raised patch updates to medium risk.
 - **Batch `upgrade` exited `0` when the outdated check failed.** A registry auth error (`npm ERR! code E401`), a pnpm JSON error or unreadable output was read as "All dependencies are up to date!", so a scheduled job went green without doing anything. Batch upgrade now uses the same strict reader as `scan`: it exits `1` and reports `OUTDATED_FAILED` with the package manager's error.
 - **`debt` / `pr-description` no longer report a failed scan as "nothing outdated".** They exit `1` with the reason (`--json`: `{"error":{"code":"OUTDATED_FAILED",...}}`). (#63)
+- **npm workspaces no longer scan as "up to date" before install.** On a fresh clone, `npm outdated` prints `{}` at the workspace root and in every workspace package, even when `package-lock.json` is committed. This made `scan`, `debt` and `plan` report nothing outdated with exit `0`. Upshift now compares declared ranges with the registry in that case (`npm_config_registry` / `.npmrc` `registry=`, default registry.npmjs.org), with current versions from `package-lock.json`. If the registry is unreachable, it fails with `OUTDATED_FAILED`.
+- **Sibling workspaces are no longer "upgraded" to unrelated registry packages.** An installed npm workspace that depends on a sibling (`"ui": "^1.0.0"`, linked by npm) had it compared with the registry's unrelated `ui`. That was reported as a major upgrade, `1.0.0 -> 0.2.5`, which is really a downgrade, and `plan` scheduled it first.
+- **A malformed `pnpm-workspace.yaml` is an error.** A half-quoted pattern (`- "packages/*`), an unterminated `[` list or a scalar `packages:` used to give a workspace with no packages. `workspaces` now exits `1` with `INVALID_MONOREPO_CONFIG` and the line number.
+- **A broken sibling `package.json` is named.** npm fails the whole workspace with errors like "Exit prior to config file resolving". The `OUTDATED_FAILED` message now lists the workspace `package.json` files npm can't read.
 - **yarn.lock parsing.** Berry's quoted multi-range keys (`"ms@npm:^2.0.0, ms@npm:^2.1.3":`) were missed. `npm:` aliases and `patch:` entries were filed under the wrong name. Workspace entries (`0.0.0-use.local`) could be read as versions. (#63)
 - **No phantom debt from open ranges.** Without a lockfile entry, `current` comes from the package manager's in-range `wanted` before the range floor, so `>=1.0.0` is no longer treated as 1.0.0. (#63)
 
@@ -49,6 +53,7 @@ Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI c
 - `--json` schema contract suite for `scan`, `debt` and `plan`: exact keys and types for the normal, empty, excluded and failure documents.
 - Glob edge cases for `--exclude`.
 - Yarn 4.19 and pnpm 10.28 monorepo fixtures. (#63)
+- npm 10 workspace fixtures (real `package-lock.json` and `npm outdated` output). They cover cold and installed clones, no lockfile, `workspace:*`, a same-named registry package, an unreachable registry, `.npmrc` registries, and malformed `package.json` / `package-lock.json` / `pnpm-workspace.yaml`. They run through `scan`, `debt`, `plan` and `workspaces`.
 
 ## 0.5.9 (2026-12-12)
 

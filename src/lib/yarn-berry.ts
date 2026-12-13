@@ -117,6 +117,42 @@ async function fetchPackument(registry: string, pkg: string): Promise<Packument>
  * can be fetched the check fails instead of reporting "up to date".
  */
 export async function getYarnBerryOutdated(cwd: string): Promise<BerryOutdatedEntry[]> {
+  return getRegistryOutdated(cwd, { label: "yarn (Berry)", registry: berryRegistry(cwd) });
+}
+
+/**
+ * The registry from npm's own config: `npm_config_registry` in the environment, else a `registry=`
+ * line in `.npmrc` at the package, its workspace root, or the home directory; else the npm registry.
+ */
+export function npmRegistry(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+  const fromEnv = env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY;
+  if (fromEnv && /^https?:\/\//i.test(fromEnv.trim())) return fromEnv.trim().replace(/\/+$/, "");
+  const dirs = [cwd, findLockfileRoot(cwd).dir];
+  try {
+    const root = findWorkspaceRoot(cwd)?.root;
+    if (root) dirs.push(root);
+  } catch {
+    // unreadable workspace config: the package's own .npmrc still applies
+  }
+  const home = env.HOME ?? env.USERPROFILE;
+  if (home) dirs.push(home);
+  for (const d of dirs) {
+    const text = readText(path.join(d, ".npmrc"));
+    const m = text ? /^\s*registry\s*=\s*["']?(https?:\/\/[^"'\s#;]+)/im.exec(text) : null;
+    if (m) return m[1].replace(/\/+$/, "");
+  }
+  return DEFAULT_REGISTRY;
+}
+
+/**
+ * Registry-based outdated check shared by Yarn Berry and uninstalled npm workspace packages (where
+ * `npm outdated` prints `{}`). `skip` names dependencies that are not registry packages here, such
+ * as sibling workspaces npm links instead of installing.
+ */
+export async function getRegistryOutdated(
+  cwd: string,
+  opts: { label: string; registry: string; skip?: ReadonlySet<string> }
+): Promise<BerryOutdatedEntry[]> {
   let pkgJson: Record<string, unknown>;
   try {
     pkgJson = JSON.parse(readText(path.join(cwd, "package.json")) ?? "") as Record<string, unknown>;
@@ -133,7 +169,7 @@ export async function getYarnBerryOutdated(cwd: string): Promise<BerryOutdatedEn
     const deps = pkgJson[field];
     if (!deps || typeof deps !== "object") continue;
     for (const [name, spec] of Object.entries(deps as Record<string, unknown>)) {
-      if (seen.has(name) || typeof spec !== "string") continue;
+      if (seen.has(name) || typeof spec !== "string" || opts.skip?.has(name)) continue;
       seen.add(name);
       const resolved = registrySpec(name, spec);
       if (resolved) wanted.push({ name, ...resolved, type: field });
@@ -141,7 +177,7 @@ export async function getYarnBerryOutdated(cwd: string): Promise<BerryOutdatedEn
   }
   if (wanted.length === 0) return [];
 
-  const registry = berryRegistry(cwd);
+  const registry = opts.registry;
   const results: BerryOutdatedEntry[] = [];
   const failed: string[] = [];
   const queue = [...wanted];
@@ -163,7 +199,7 @@ export async function getYarnBerryOutdated(cwd: string): Promise<BerryOutdatedEn
   if (failed.length === wanted.length) {
     throw Object.assign(
       new Error(
-        `yarn (Berry) outdated check failed in ${cwd}: the registry ${registry} did not answer for any package: ${failed.slice(0, 3).join("; ")}`
+        `${opts.label} outdated check failed in ${cwd}: the registry ${registry} did not answer for any package: ${failed.slice(0, 3).join("; ")}`
       ),
       { code: "OUTDATED_FAILED" }
     );

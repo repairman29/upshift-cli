@@ -228,9 +228,14 @@ export function parsePnpmWorkspaceYaml(raw: string): string[] {
     }
     return s;
   };
-  const unquote = (s: string): string => {
+  const unquote = (s: string, line: number): string => {
     const t = s.trim();
     if (t.length >= 2 && (t[0] === "'" || t[0] === '"') && t[t.length - 1] === t[0]) return t.slice(1, -1);
+    // A half-quoted pattern (`- "packages/*`) used to become the literal glob `"packages/*`, which
+    // matches nothing: the workspace silently had no packages. pnpm itself refuses such a file.
+    if (t[0] === "'" || t[0] === '"' || /^[^'"]*['"]$/.test(t)) {
+      throw new Error(`invalid YAML on line ${line + 1}: unterminated quoted string ${t}`);
+    }
     return t;
   };
 
@@ -241,14 +246,19 @@ export function parsePnpmWorkspaceYaml(raw: string): string[] {
     const rest = keyMatch[1].trim();
     if (rest.startsWith("[")) {
       // Flow sequence, possibly spanning several lines.
+      const start = i;
       let flow = rest;
       while (!flow.includes("]") && i + 1 < lines.length) flow += " " + stripComment(lines[++i]).trim();
-      const inner = flow.slice(1, flow.includes("]") ? flow.indexOf("]") : undefined);
+      if (!flow.includes("]")) throw new Error(`invalid YAML on line ${start + 1}: unterminated [ list for packages`);
+      const inner = flow.slice(1, flow.indexOf("]"));
       for (const part of inner.split(",")) {
-        const v = unquote(part);
+        const v = unquote(part, start);
         if (v) patterns.push(v);
       }
       break;
+    }
+    if (rest) {
+      throw new Error(`invalid YAML on line ${i + 1}: "packages" must be a list of globs, got ${JSON.stringify(rest)}`);
     }
 
     // Block sequence: consume "- item" lines (blank and comment-only lines allowed) until dedent.
@@ -257,7 +267,7 @@ export function parsePnpmWorkspaceYaml(raw: string): string[] {
       if (!line.trim()) continue;
       const item = line.match(/^\s*-\s*(.*)$/);
       if (!item) break;
-      const v = unquote(item[1]);
+      const v = unquote(item[1], j);
       if (v) patterns.push(v);
     }
     break;
