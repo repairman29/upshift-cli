@@ -24,6 +24,16 @@ export function planCommand(): Command {
       collectExclude,
       []
     )
+    .addHelpText(
+      "after",
+      `
+Patterns from --exclude add to .upshiftrc.json "exclude" / "ignore" (names or globs; "*" also matches "/").
+
+Examples:
+  upshift plan                                          # every outdated package, in upgrade order
+  upshift plan --mode minor --json
+  upshift plan --exclude typescript --exclude "@typescript-eslint/*"`
+    )
     .action(async (options) => {
       try {
         const mode = parsePlanMode(options.mode);

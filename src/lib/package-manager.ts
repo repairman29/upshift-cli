@@ -4,6 +4,7 @@ import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
 import { findLockfileRoot, findWorkspaceRoot } from "./monorepo.js";
 import { normalizeOutdated, type CurrentSource } from "./locked-versions.js";
+import { getYarnBerryOutdated, isYarnBerry } from "./yarn-berry.js";
 
 export type PackageManager = "npm" | "yarn" | "pnpm" | "bun";
 
@@ -126,6 +127,8 @@ async function getOutdatedPackagesRaw(cwd: string, pm?: PackageManager): Promise
   }
 
   if (packageManager === "yarn") {
+    // Yarn 2+ has no `outdated` command (it printed a usage error, read as "up to date").
+    if (isYarnBerry(cwd)) return getYarnBerryOutdated(cwd);
     const result = await runCommand("yarn", ["outdated", "--json"], cwd, [0, 1]);
     const stdout = result.stdout.trim();
     if (!stdout) return [];

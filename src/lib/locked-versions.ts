@@ -163,32 +163,65 @@ export function versionsFromPnpmLock(text: string, importer = "."): Map<string, 
   return out;
 }
 
+/**
+ * The package name of a yarn.lock descriptor: everything before the first "@" that is not the
+ * scope's leading "@". `@scope/pkg@npm:^1`, `alias@npm:real@^1` and
+ * `typescript@patch:typescript@npm%3A~5.4.5#...` give `@scope/pkg`, `alias` and `typescript`.
+ */
+export function yarnDescriptorName(descriptor: string): string | null {
+  const at = descriptor.indexOf("@", descriptor.startsWith("@") ? 1 : 0);
+  return at > 0 ? descriptor.slice(0, at) : null;
+}
+
 /** yarn.lock (classic v1 and Berry). `ranges` picks the entry matching each declared range. */
 export function versionsFromYarnLock(text: string, ranges: Map<string, string>): Map<string, string> {
   const byKey = new Map<string, string>();
   const byName = new Map<string, Set<string>>();
   let keys: string[] = [];
-  for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
-    if (!raw.trim() || raw.startsWith("#")) continue;
-    if (!/^\s/.test(raw)) {
-      keys = raw.replace(/:\s*$/, "").split(/,\s*/).map(unquote).filter(Boolean);
-      continue;
-    }
-    const m = /^\s+version:?\s+"?([^"\s]+)"?\s*$/.exec(raw);
-    if (!m || keys.length === 0) continue;
-    const version = cleanVersion(m[1]);
-    if (!version) continue;
-    for (const key of keys) {
-      byKey.set(key, version);
-      const at = key.lastIndexOf("@");
-      if (at > 0) {
-        const name = key.slice(0, at);
+  let version: string | null = null;
+  let local = false;
+
+  const flush = () => {
+    // Berry workspace / portal / link entries ("0.0.0-use.local", resolution "x@workspace:...")
+    // are the project's own packages, not registry versions.
+    if (version && !local) {
+      for (const key of keys) {
+        byKey.set(key, version);
+        const name = yarnDescriptorName(key);
+        if (!name) continue;
         if (!byName.has(name)) byName.set(name, new Set());
         byName.get(name)!.add(version);
       }
     }
     keys = [];
+    version = null;
+    local = false;
+  };
+
+  for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
+    if (!raw.trim() || raw.startsWith("#")) continue;
+    if (!/^\s/.test(raw)) {
+      flush();
+      // Yarn 1 quotes each descriptor (`"a@^1", "a@^1.2":`); Berry quotes the whole list
+      // (`"a@npm:^1, a@npm:^1.2":`). Split first, then strip whatever quotes are left on each part.
+      keys = raw
+        .replace(/:\s*$/, "")
+        .split(/,\s*/)
+        .map((k) => k.trim().replace(/^"/, "").replace(/"$/, ""))
+        .filter(Boolean);
+      continue;
+    }
+    if (keys.length === 0) continue;
+    const v = /^\s+version:?\s+"?([^"\s]+)"?\s*$/.exec(raw);
+    if (v && version === null) {
+      version = cleanVersion(v[1]);
+      if (/-use\.local$/.test(v[1])) local = true;
+      continue;
+    }
+    const res = /^\s+resolution:\s+"?([^"]+)"?\s*$/.exec(raw);
+    if (res && /@(workspace|portal|link|file):/.test(res[1])) local = true;
   }
+  flush();
 
   const out = new Map<string, string>();
   for (const [name, range] of ranges) {
@@ -266,7 +299,9 @@ function hasCurrent(current: unknown): current is string {
 
 /**
  * Fill `current` for entries the package manager left blank (no `node_modules`): from the
- * lockfile, else from the package.json range floor. Sets `currentSource` on filled entries.
+ * lockfile; else (no lockfile entry) from the declared range: the `wanted` version the package
+ * manager resolved for it, which is what a fresh install gets, falling back to the range floor.
+ * Sets `currentSource` on filled entries.
  * Entries that can't be resolved keep an empty `current` (never the string "undefined").
  * The lockfile is only read when at least one entry needs it.
  */
@@ -283,8 +318,12 @@ export function fillMissingCurrent<T extends OutdatedLike>(
     if (hasCurrent(e.current)) return e as T & { current: string };
     const fromLock = locked.get(e.name);
     if (fromLock) return { ...e, current: fromLock, currentSource: "lockfile" as const };
+    // Without a lockfile a fresh install resolves the range to `wanted` ("ms": ">=1.0.0" installs
+    // 2.1.3, not 1.0.0); the range floor is only a fallback when `wanted` is unusable.
     const range = ranges.get(e.name);
-    const fromRange = range ? versionFromRange(range) : null;
+    const wanted = typeof e.wanted === "string" ? semver.valid(e.wanted.trim()) : null;
+    const fromRange =
+      (range && wanted && semver.satisfies(wanted, range) ? wanted : null) ?? (range ? versionFromRange(range) : null);
     if (fromRange) return { ...e, current: fromRange, currentSource: "package.json" as const };
     return { ...e, current: "" };
   });

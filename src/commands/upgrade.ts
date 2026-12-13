@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { runUpgrade } from "../lib/upgrade.js";
 import { runBatchUpgrade, batchExitCode } from "../lib/batch-upgrade.js";
-import { collectExclude, configExcludePatterns, matchExclude } from "../lib/exclude.js";
+import { collectExclude, configExcludePatterns, excludeConfigDir, matchExclude } from "../lib/exclude.js";
 import { loadConfig } from "../lib/config.js";
 import { validateOrExit, fsPathSchema, packageNameSchema, versionSchema } from "../lib/validate.js";
 
@@ -94,7 +94,7 @@ Examples:
       if (options.to) validateOrExit(versionSchema, options.to);
 
       // Naming a package explicitly wins over the config's exclude list, but say so.
-      const excludedBy = matchExclude(pkg, configExcludePatterns(loadConfig(options.cwd), "upgrade"));
+      const excludedBy = matchExclude(pkg, configExcludePatterns(loadConfig(excludeConfigDir(options.cwd)), "upgrade"));
       if (excludedBy) {
         console.error(
           `Warning: ${pkg} matches "${excludedBy}" in your config's exclude/ignore list; upgrading it because you named it explicitly.`

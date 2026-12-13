@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { classifyBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
-import { runScanForSuggest } from "../lib/scan.js";
+import { runScanData } from "../lib/scan.js";
 import { formatCurrent, type CurrentSource } from "../lib/locked-versions.js";
 import { writeJson, writeJsonError } from "../lib/json-output.js";
 
@@ -52,13 +52,14 @@ export function debtCommand(): Command {
       const spinner = ora("Calculating upgrade debt...").start();
 
       try {
-        const data = await runScanForSuggest(options.cwd);
+        // A failed scan is an error, not "no debt": runScanData throws with the real reason.
+        const data = await runScanData(options.cwd, { vulnerabilities: false });
         spinner.stop();
 
         const parsedRate = parseFloat(options.hourlyRate);
         const hourlyRate = Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 150;
 
-        if (!data || data.outdated.length === 0) {
+        if (data.outdated.length === 0) {
           if (options.json) {
             // Same schema as the non-empty case so consumers never have to special-case "no debt".
             writeJson({

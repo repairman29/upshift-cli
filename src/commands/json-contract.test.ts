@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "fs";
 import os from "os";
 import path from "path";
-import { runScanForSuggest } from "../lib/scan.js";
+import { runScanData, runScanForSuggest } from "../lib/scan.js";
 import { getOutdatedPackages } from "../lib/package-manager.js";
 import { runWorkspacesScan, runWorkspacesScore, buildWorkspacesReport, workspacesCommand } from "./workspaces.js";
 import { debtCommand } from "./debt.js";
@@ -15,7 +15,7 @@ import { radarCommand } from "./radar.js";
 import { sbomCommand } from "./sbom.js";
 import { toJsonError } from "../lib/json-output.js";
 
-vi.mock("../lib/scan.js", () => ({ runScanForSuggest: vi.fn() }));
+vi.mock("../lib/scan.js", () => ({ runScanForSuggest: vi.fn(), runScanData: vi.fn() }));
 vi.mock("../lib/package-manager.js", async (orig) => ({
   ...(await orig<typeof import("../lib/package-manager.js")>()),
   getOutdatedPackages: vi.fn().mockResolvedValue([]),
@@ -216,7 +216,7 @@ describe("radar --json", () => {
 
 describe("debt --json", () => {
   it("emits the full schema with zeros when nothing is outdated (previously: human text)", async () => {
-    vi.mocked(runScanForSuggest).mockResolvedValueOnce({ packageManager: "npm", outdated: [], vulnerabilities: null });
+    vi.mocked(runScanData).mockResolvedValueOnce({ packageManager: "npm", outdated: [], vulnerabilities: null });
     const code = await runCli(debtCommand(), ["--json", "--cwd", dir, "--hourly-rate", "-5"]);
     expect(code).toBe(0);
     expect(json()).toEqual({
@@ -227,6 +227,18 @@ describe("debt --json", () => {
       breakdown: { major: 0, minor: 0, patch: 0 },
       entries: [],
     });
+  });
+
+  it("reports a failed scan as a JSON error, not as zero debt", async () => {
+    vi.mocked(runScanData).mockRejectedValueOnce(
+      Object.assign(new Error("yarn outdated failed: no error output"), { code: "OUTDATED_FAILED" })
+    );
+    const code = await runCli(debtCommand(), ["--json", "--cwd", dir]);
+    expect(code).toBe(1);
+    const first = JSON.parse(out.split(/\n(?=\{)/)[0]);
+    expect(first.error.code).toBe("OUTDATED_FAILED");
+    expect(first.error.message).toContain("yarn outdated failed");
+    expect(first.totalPackages).toBeUndefined();
   });
 });
 

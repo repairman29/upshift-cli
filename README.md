@@ -82,6 +82,7 @@ upshift scan                          # See all outdated packages
 upshift scan --json                   # Machine-readable output
 upshift scan --licenses               # Include license per direct dep (npm)
 upshift scan --report report.json     # Write JSON for Radar (central dashboard)
+upshift scan --exclude "@types/*"     # Leave packages out (see "Excluding packages")
 upshift radar                         # Open Radar in browser
 
 upshift explain react --ai            # AI explains breaking changes
@@ -99,6 +100,7 @@ upshift upgrade --all                 # Batch upgrade all packages
 upshift upgrade --all-minor           # Only minor/patch updates
 upshift upgrade --all-minor --dry-run # Preview the batch plan
 upshift upgrade --all-minor --isolate # Test each package on its own; keep the ones that pass
+upshift upgrade --all-minor --exclude typescript --exclude "@typescript-eslint/*"
 
 upshift fix react                     # AI generates code fixes
 upshift fix react --dry-run           # Preview changes without applying
@@ -113,6 +115,7 @@ upshift suggest                      # Recommended upgrades (low risk, high valu
 upshift suggest --limit 10           # Top 10 suggestions
 upshift plan                         # Multi-step upgrade order (dependency + risk)
 upshift plan --mode minor            # Only minor/patch upgrades
+upshift plan --exclude eslint,typescript  # Plan without these packages
 upshift migrate react --list         # List migration templates for react
 upshift migrate react --dry-run      # Preview template application
 upshift migrate next                 # Apply Next.js 13→14 template
@@ -187,14 +190,47 @@ upshift pr-description --from-report upshift-report.json --output pr-body.md
 - Upgrades keep how each dependency is declared: exact pins stay exact, `~` stays `~`, devDependencies stay devDependencies.
 - `--all-minor` upgrades exact pins within their major, and still applies in-range minor/patch updates to packages whose latest is a new major.
 - `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (each with `stage` and `reason`), `tests` and `rolledBack`.
+- Pinned tooling (linters, compilers) stays put with an `exclude` list in `.upshiftrc.json`. No flags or post-processing are needed in the workflow; see [Excluding packages](#excluding-packages).
 - **Exit codes:** `0` when every planned upgrade landed (or there was nothing to do); `1` when any upgrade failed, tests failed, or the run was refused. With `--isolate`, a `1` can still leave passing upgrades applied. Commit them and read the report.
+
+## Excluding packages
+
+Keep packages out of `scan`, `plan` and batch `upgrade` (`--all`, `--all-minor`, `--all-patch`), from the command line or once in `.upshiftrc.json`:
+
+```bash
+upshift upgrade --all-minor --exclude typescript --exclude "@typescript-eslint/*"
+upshift scan --exclude eslint,typescript      # comma-separated works too
+upshift plan --exclude "*eslint*"
+```
+
+```json
+{
+  "exclude": ["typescript", "eslint", "@typescript-eslint/*"],
+  "ignore": ["@types/*"],
+  "scan": { "exclude": ["legacy-sdk"] }
+}
+```
+
+- **Patterns:** an exact package name, or a glob. `*` matches any run of characters, including `/`, so `@typescript-eslint/*`, `@types/*` and `*eslint*` all work. `?` matches exactly one character. Quote globs in the shell.
+- **`exclude` and `ignore` are aliases.** Both apply to `scan`, `plan` and batch `upgrade`. `scan.exclude` applies to `scan` only. Patterns from the config file and from `--exclude` are combined.
+- **Reported, not hidden:** excluded packages are listed as `Skipped N excluded packages: ...` and appear under `excluded` in `--json` output and in `--report` files. When nothing is excluded, the JSON has no `excluded` key.
+- **Batch only for `upgrade`:** `upshift upgrade <package> --exclude ...` is refused. Naming a package explicitly upgrades it even if the config excludes it, with a warning.
+- **Monorepos:** with `--cwd packages/web` (or when run inside a workspace package), a `.upshiftrc.json` at the workspace root applies, unless the package has its own config file, which then wins.
+
+## Fresh clones, lockfiles and monorepos
+
+`scan`, `debt`, `plan` and batch `upgrade` work without `node_modules` (a fresh CI checkout). The installed version is read from the lockfile: `package-lock.json`, `pnpm-lock.yaml` (including `catalog:` and per-workspace importers), `yarn.lock` (Yarn 1 and Yarn 2+), or `bun.lock`. It falls back to `package.json` when there is no lockfile. Such versions are marked `(from lockfile)` / `currentSource` in JSON. In a workspace package, the lockfile at the workspace root is used.
+
+- **Yarn 2+ (Berry)** has no `yarn outdated`. Upshift compares each declared range with the registry instead, using `npmRegistryServer` from `.yarnrc.yml` if it is set, otherwise registry.npmjs.org. `workspace:`, `portal:`, `patch:` and other non-registry dependencies are skipped. Yarn 2+ vulnerability data is reported as unavailable, not as zero.
+- **npm** reports neither devDependencies nor workspace packages until `npm ci` has run. Install first for a complete npm workspace scan.
+- If the outdated check itself fails, `debt` and `pr-description` exit `1` with the reason. They never report "no upgrade debt" for a scan that didn't run.
 
 ## What it does today
 
 - **Upgrade** a dependency and **run tests**; **roll back** on failure (package.json + lockfile)
 - **Explain** breaking changes (`explain`, optional `--ai`); **risk** scores and changelogs
 - **Fix** with AI-suggested code changes (`fix`, `--dry-run` supported)
-- **Scan** outdated / vulnerable packages (npm, yarn, pnpm; plus Python, Ruby, Go for scan)
+- **Scan** outdated / vulnerable packages (npm, Yarn 1 and 2+, pnpm, Bun; plus Python, Ruby, Go for scan)
 - **Suggest** / **plan** ordered upgrades; **migration templates** (React, Next, Vue, …)
 - **Radar** reports for a **central dependency health** view
 
