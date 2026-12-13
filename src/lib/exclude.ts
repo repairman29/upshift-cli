@@ -4,7 +4,8 @@
  * Patterns come from `--exclude <pattern>` (repeatable, comma-separated) and from the config file:
  * top-level `exclude` and `ignore` (aliases), plus `scan.exclude` for scan only. A pattern is an
  * exact package name or a glob: `*` matches any run of characters (including `/`, so
- * `@typescript-eslint/*` and `*eslint*` both work) and `?` matches one character.
+ * `@typescript-eslint/*` and `*eslint*` both work) and `?` matches one character. A bare scope
+ * (`@types` or `@types/`) means the whole scope. Matching is case-sensitive, like npm names.
  */
 import { existsSync } from "fs";
 import path from "path";
@@ -62,9 +63,24 @@ export function excludeConfigDir(cwd: string): string {
   return root && path.resolve(root) !== path.resolve(cwd) && hasConfig(root) ? root : cwd;
 }
 
+/**
+ * Warnings for patterns that look like they mean something they don't. Negation ("!eslint", as in
+ * .gitignore) is not supported: such a pattern matches no package, so it would silently do nothing.
+ */
+export function excludePatternWarnings(patterns: readonly string[]): string[] {
+  return patterns
+    .filter((p) => p.startsWith("!"))
+    .map(
+      (p) =>
+        `Warning: exclude pattern "${p}" matches nothing: negation is not supported. List only the packages to leave out.`
+    );
+}
+
 /** Every pattern that applies to `scope` in `cwd`: the config file's, then the CLI's. */
 export function resolveExcludePatterns(cwd: string, scope: ExcludeScope, cliPatterns: string[] = []): string[] {
-  return [...new Set([...configExcludePatterns(loadConfig(excludeConfigDir(cwd)), scope), ...cliPatterns])];
+  const patterns = [...new Set([...configExcludePatterns(loadConfig(excludeConfigDir(cwd)), scope), ...cliPatterns])];
+  for (const warning of excludePatternWarnings(patterns)) console.warn(warning);
+  return patterns;
 }
 
 /** Split entries into those to keep and those excluded (with the pattern that excluded each). */

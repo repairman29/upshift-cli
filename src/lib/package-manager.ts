@@ -3,8 +3,7 @@ import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
 import { findLockfileRoot, findWorkspaceRoot } from "./monorepo.js";
-import { normalizeOutdated, type CurrentSource } from "./locked-versions.js";
-import { getYarnBerryOutdated, isYarnBerry } from "./yarn-berry.js";
+import { type CurrentSource } from "./locked-versions.js";
 
 export type PackageManager = "npm" | "yarn" | "pnpm" | "bun";
 
@@ -99,89 +98,15 @@ export type OutdatedPackage = {
 /**
  * Outdated direct dependencies. npm/pnpm omit `current` without node_modules (fresh clone);
  * it is then filled from the lockfile or package.json (see `currentSource`).
+ *
+ * Uses the same strict reader as `upshift scan`: a package-manager failure (auth error, broken
+ * package.json, Yarn 2+ usage error) throws OUTDATED_FAILED. This used to have its own lenient copy
+ * that read "no output" as "everything is up to date", so a scheduled `upgrade --all-minor` exited 0.
  */
 export async function getOutdatedPackages(cwd: string, pm?: PackageManager): Promise<OutdatedPackage[]> {
-  return normalizeOutdated(cwd, await getOutdatedPackagesRaw(cwd, pm));
-}
-
-async function getOutdatedPackagesRaw(cwd: string, pm?: PackageManager): Promise<OutdatedPackage[]> {
-  const packageManager = pm ?? detectPackageManager(cwd);
-
-  if (packageManager === "npm") {
-    const result = await runCommand("npm", ["outdated", "--json"], cwd, [0, 1]);
-    const stdout = result.stdout.trim();
-    if (!stdout) return [];
-
-    const parsed = JSON.parse(stdout) as Record<
-      string,
-      { current: string; wanted: string; latest: string; type?: string }
-    >;
-
-    return Object.entries(parsed).map(([name, info]) => ({
-      name,
-      current: info.current,
-      wanted: info.wanted,
-      latest: info.latest,
-      type: info.type,
-    }));
-  }
-
-  if (packageManager === "yarn") {
-    // Yarn 2+ has no `outdated` command (it printed a usage error, read as "up to date").
-    if (isYarnBerry(cwd)) return getYarnBerryOutdated(cwd);
-    const result = await runCommand("yarn", ["outdated", "--json"], cwd, [0, 1]);
-    const stdout = result.stdout.trim();
-    if (!stdout) return [];
-
-    const entries: OutdatedPackage[] = [];
-    for (const line of stdout.split("\n")) {
-      try {
-        const obj = JSON.parse(line) as {
-          type?: string;
-          data?: { body?: Array<[string, string, string, string, string, string]> };
-        };
-        if (obj.type === "table" && obj.data?.body) {
-          for (const row of obj.data.body) {
-            entries.push({
-              name: row[0],
-              current: row[1],
-              wanted: row[2],
-              latest: row[3],
-              type: row[4],
-            });
-          }
-        }
-      } catch {
-        // skip malformed lines
-      }
-    }
-    return entries;
-  }
-
-  if (packageManager === "pnpm") {
-    const result = await runCommand("pnpm", ["outdated", "--json"], cwd, [0, 1]);
-    const stdout = result.stdout.trim();
-    if (!stdout) return [];
-
-    const parsed = JSON.parse(stdout) as Record<
-      string,
-      { current: string; wanted: string; latest: string; dependencyType?: string }
-    >;
-
-    return Object.entries(parsed).map(([name, info]) => ({
-      name,
-      current: info.current,
-      wanted: info.wanted,
-      latest: info.latest,
-      type: info.dependencyType,
-    }));
-  }
-
-  if (packageManager === "bun") {
-    return getBunOutdated(cwd);
-  }
-
-  return [];
+  // Imported lazily: scan.ts imports this module.
+  const { getOutdatedDependencies } = await import("./scan.js");
+  return getOutdatedDependencies(pm ?? detectPackageManager(cwd), cwd);
 }
 
 /** Run `bun outdated` (which has no --json flag) and parse its table; throws if Bun reports an error. */
