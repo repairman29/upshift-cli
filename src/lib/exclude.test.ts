@@ -99,6 +99,8 @@ describe("config: exclude / ignore", () => {
   it("upgrade and plan use exclude + ignore; scan also uses scan.exclude", () => {
     expect(configExcludePatterns(config, "upgrade")).toEqual(["typescript", "@types/*"]);
     expect(configExcludePatterns(config, "plan")).toEqual(["typescript", "@types/*"]);
+    // debt follows plan/upgrade: scan.exclude is for scan output only.
+    expect(configExcludePatterns(config, "debt")).toEqual(["typescript", "@types/*"]);
     expect(configExcludePatterns(config, "scan")).toEqual(["typescript", "@types/*", "react"]);
   });
 

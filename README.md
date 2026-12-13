@@ -254,12 +254,13 @@ The PR body lists what was upgraded, what failed and why (install or test stage)
 
 ## Excluding packages
 
-Keep packages out of `scan`, `plan` and batch `upgrade` (`--all`, `--all-minor`, `--all-patch`), from the command line or once in `.upshiftrc.json`:
+Keep packages out of `scan`, `plan`, `debt` and batch `upgrade` (`--all`, `--all-minor`, `--all-patch`), from the command line or once in `.upshiftrc.json`:
 
 ```bash
 upshift upgrade --all-minor --exclude typescript --exclude "@typescript-eslint/*"
 upshift scan --exclude eslint,typescript      # comma-separated works too
 upshift plan --exclude "*eslint*"
+upshift debt --exclude typescript             # debt for what you actually plan to upgrade
 ```
 
 ```json
@@ -272,8 +273,8 @@ upshift plan --exclude "*eslint*"
 
 - **Patterns:** an exact package name, or a glob. `*` matches any run of characters, including `/`, so `@typescript-eslint/*`, `@types/*` and `*eslint*` all work. `*` also matches nothing, so `eslint*` covers `eslint` itself. `?` matches exactly one character. A bare scope (`@types` or `@types/`) means every package in it. Quote globs in the shell.
 - **Exact means exact:** `react` does not exclude `react-dom`; use `react*`. Matching is case-sensitive, like npm package names. Negation (`!eslint`) is not supported. Such a pattern matches nothing, and Upshift warns about it.
-- **`exclude` and `ignore` are aliases.** Both apply to `scan`, `plan` and batch `upgrade`. `scan.exclude` applies to `scan` only. Patterns from the config file and from `--exclude` are combined.
-- **Reported, not hidden:** excluded packages are listed as `Skipped N excluded packages: ...` and appear under `excluded` in `--json` output and in `--report` files. When nothing is excluded, the JSON has no `excluded` key.
+- **`exclude` and `ignore` are aliases.** Both apply to `scan`, `plan`, `debt` and batch `upgrade`. `scan.exclude` applies to `scan` only. Patterns from the config file and from `--exclude` are combined.
+- **Reported, not hidden:** excluded packages are listed as `Skipped N excluded packages: ...` and appear under `excluded` in `--json` output (`scan`, `plan`, `debt`) and in `--report` files. When nothing is excluded, the JSON has no `excluded` key. `debt` totals, cost and breakdown count only the packages that are left.
 - **Batch only for `upgrade`:** `upshift upgrade <package> --exclude ...` is refused. Naming a package explicitly upgrades it even if the config excludes it, with a warning.
 - **Monorepos:** with `--cwd packages/web` (or when run inside a workspace package), a `.upshiftrc.json` at the workspace root applies, unless the package has its own config file, which then wins.
 
