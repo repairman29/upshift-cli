@@ -7,6 +7,7 @@ import { getBunOutdated, resolvePackageManager, type PackageManager } from "./pa
 import { normalizeOutdated, formatCurrent, type CurrentSource } from "./locked-versions.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns, type ExcludedPackage } from "./exclude.js";
 import { summarizeVulnerabilityCounts } from "./health-score.js";
+import { fetchWithRetry, fetchWithTimeout } from "./http.js";
 import { getYarnBerryOutdated, isYarnBerry } from "./yarn-berry.js";
 import {
   detectEcosystem,
@@ -42,7 +43,8 @@ export type OutdatedEntry = {
 };
 
 async function uploadReport(uploadUrl: string, token: string, report: Record<string, unknown>): Promise<void> {
-  const res = await fetch(uploadUrl, {
+  // Bounded, not retried (a POST): a dead upload endpoint must not hang a CI scan.
+  const res = await fetchWithTimeout(uploadUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -279,7 +281,7 @@ async function getPythonLicenses(cwd: string): Promise<Record<string, string>> {
     if (seen.has(name)) continue;
     seen.add(name);
     try {
-      const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`, {
+      const res = await fetchWithRetry(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`, {
         headers: { Accept: "application/json" },
       });
       if (!res.ok) {

@@ -4,6 +4,7 @@
  */
 
 import chalk from "chalk";
+import { fetchWithTimeout } from "./http.js";
 import { runScanForSuggest } from "./scan.js";
 import { assessRisk } from "./explain.js";
 import semver from "semver";
@@ -22,7 +23,7 @@ async function fetchConfidence(
   const apiBase = process.env.UPSHIFT_API_URL || "https://upshiftai.dev";
   try {
     const url = `${apiBase}/api/confidence?package=${encodeURIComponent(packageName)}&from=${encodeURIComponent(fromVersion)}&to=${encodeURIComponent(toVersion)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    const res = await fetchWithTimeout(url, {}, 3000);
     if (!res.ok) return null;
     return (await res.json()) as ConfidenceData;
   } catch {

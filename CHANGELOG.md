@@ -18,6 +18,15 @@ Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI c
 
 ### Fixes
 
+- **Flaky networks can no longer hang a scan.** Unbounded requests now time out:
+  - PyPI and crates.io lookups (Python/Rust scans without pip or cargo-outdated)
+  - the PyPI license lookup
+  - the Radar report upload
+  - npm registry calls in `changelog`/`compare`
+  - notifications, credits and billing calls
+
+  Registry GETs (npm, Yarn 2+, PyPI, crates.io, RubyGems, npm downloads) retry `429`/`502`/`503`/`504` and connection errors up to 2 times, honouring `Retry-After` but never waiting more than 5s. Timeouts and `POST`s are never retried. New `UPSHIFT_HTTP_RETRIES` (default 2, `0` disables). Approval webhooks get 60s, and no answer counts as not approved.
+- **An unreachable npm downloads API no longer inflates `plan`/`explain --risk` risk.** A failed lookup counted as "Low popularity (0 weekly downloads)" and raised patch updates to medium risk.
 - **Batch `upgrade` exited `0` when the outdated check failed.** A registry auth error (`npm ERR! code E401`), a pnpm JSON error or unreadable output was read as "All dependencies are up to date!", so a scheduled job went green without doing anything. Batch upgrade now uses the same strict reader as `scan`: it exits `1` and reports `OUTDATED_FAILED` with the package manager's error.
 - **`debt` / `pr-description` no longer report a failed scan as "nothing outdated".** They exit `1` with the reason (`--json`: `{"error":{"code":"OUTDATED_FAILED",...}}`). (#63)
 - **yarn.lock parsing.** Berry's quoted multi-range keys (`"ms@npm:^2.0.0, ms@npm:^2.1.3":`) were missed. `npm:` aliases and `patch:` entries were filed under the wrong name. Workspace entries (`0.0.0-use.local`) could be read as versions. (#63)
@@ -25,6 +34,7 @@ Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI c
 
 ### Docs
 
+- README: `upshift plan --json` output contract (fields, order, empty and failure behaviour) and "Network timeouts and retries". The `plan --help` text summarizes the JSON shape.
 - README:
   - "Excluding packages", covering glob rules and edge cases.
   - "Fresh clones, lockfiles and monorepos".

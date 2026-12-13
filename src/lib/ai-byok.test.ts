@@ -220,6 +220,17 @@ beforeEach(() => {
   vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 });
 
+// Offline by default: only the local mock AI server is reachable. Registry / GitHub lookups made by
+// `explain` answer 404 (they degrade to "unknown"), so the suite never depends on the real network.
+const realFetch = globalThis.fetch;
+beforeEach(() => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url)) return realFetch(input, init);
+    return new Response("not found (offline test)", { status: 404 });
+  });
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   clearAIEnv();
@@ -330,7 +341,6 @@ describe("BYOK & local models: >10 calls with 0 credit deductions and no paywall
     }) as never);
 
     // Intercept default OpenAI endpoint so the exact OpenAI (BYOK) branch runs 12 times offline.
-    const realFetch = globalThis.fetch;
     const openaiCalls: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -347,7 +357,9 @@ describe("BYOK & local models: >10 calls with 0 credit deductions and no paywall
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
-      return realFetch(input, init);
+      // Everything else (registry, GitHub) answers offline: tests never touch the real network.
+      void init;
+      return new Response("not found", { status: 404 });
     });
 
     for (let i = 0; i < 12; i++) {

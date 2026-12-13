@@ -12,7 +12,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
-import { fetchWithTimeout } from "../lib/http.js";
+import { fetchWithRetry, fetchWithTimeout } from "../lib/http.js";
 
 interface NpmVersionData {
   version: string;
@@ -53,7 +53,7 @@ export function compareCommand(): Command {
       try {
         // Resolve "latest" to an actual version
         if (versionB === "latest" || versionA === "latest") {
-          const latestRes = await fetch(`https://registry.npmjs.org/${packageName}/latest`);
+          const latestRes = await fetchWithRetry(`https://registry.npmjs.org/${packageName}/latest`);
           if (latestRes.ok) {
             const latest = (await latestRes.json()) as { version?: string };
             if (versionA === "latest") versionA = latest.version ?? versionA;
@@ -214,7 +214,7 @@ export function compareCommand(): Command {
 
 async function fetchVersionData(pkg: string, version: string): Promise<NpmVersionData | null> {
   try {
-    const res = await fetchWithTimeout(`https://registry.npmjs.org/${pkg}/${version}`);
+    const res = await fetchWithRetry(`https://registry.npmjs.org/${pkg}/${version}`);
     if (!res.ok) return null;
     return (await res.json()) as NpmVersionData;
   } catch {

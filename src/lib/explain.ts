@@ -13,7 +13,7 @@ import {
   resolveAIProvider,
 } from "./ai.js";
 import { detectEcosystem } from "./ecosystem.js";
-import { fetchWithTimeout } from "./http.js";
+import { fetchWithRetry, fetchWithTimeout } from "./http.js";
 import { findDeclaredPythonVersion } from "./python-manifest.js";
 
 export type ExplainOptions = {
@@ -260,7 +260,7 @@ async function runExplainPython(options: ExplainOptions): Promise<void> {
     let targetVersion = options.toVersion ?? null;
     let pypiInfo: { project_urls?: Record<string, string> } = {};
     try {
-      const res = await fetchWithTimeout(`https://pypi.org/pypi/${encodeURIComponent(options.packageName)}/json`, {
+      const res = await fetchWithRetry(`https://pypi.org/pypi/${encodeURIComponent(options.packageName)}/json`, {
         headers: { Accept: "application/json" },
       });
       if (res.ok) {
@@ -354,7 +354,7 @@ async function runExplainRuby(options: ExplainOptions): Promise<void> {
     let targetVersion = options.toVersion ?? null;
     let gemInfo: { version?: string; homepage?: string; source_code_uri?: string; project_uri?: string } = {};
     try {
-      const res = await fetchWithTimeout(
+      const res = await fetchWithRetry(
         `https://rubygems.org/api/v1/gems/${encodeURIComponent(options.packageName)}.json`,
         {
           headers: { Accept: "application/json" },
@@ -624,16 +624,17 @@ async function getPackageInfo(
   };
 }
 
-async function getWeeklyDownloads(packageName: string): Promise<number> {
+/** Weekly downloads from api.npmjs.org, or null when unknown (offline, rate-limited, timed out). */
+async function getWeeklyDownloads(packageName: string): Promise<number | null> {
   try {
-    const res = await fetchWithTimeout(
+    const res = await fetchWithRetry(
       `https://api.npmjs.org/downloads/point/last-week/${encodeURIComponent(packageName)}`
     );
-    if (!res.ok) return 0;
+    if (!res.ok) return null;
     const data = (await res.json()) as { downloads?: number };
-    return data.downloads ?? 0;
+    return typeof data.downloads === "number" ? data.downloads : null;
   } catch {
-    return 0;
+    return null;
   }
 }
 
@@ -657,7 +658,7 @@ export async function assessRisk(
   toVersion: string
 ): Promise<RiskAssessment> {
   const majorDelta = getMajorDelta(fromVersion, toVersion);
-  const weeklyDownloads = await getWeeklyDownloads(packageName);
+  const downloads = await getWeeklyDownloads(packageName);
   const hasVulns = await hasKnownVulnerabilities(cwd, packageName, toVersion);
 
   const reasons: string[] = [];
@@ -676,18 +677,22 @@ export async function assessRisk(
     reasons.push("Known vulnerabilities in current version");
   }
 
-  if (weeklyDownloads < 1000) {
+  // An unknown download count (flaky network) is not "low popularity": it must not raise the risk.
+  if (downloads === null) {
+    reasons.push("Download count unavailable (npm downloads API unreachable)");
+  } else if (downloads < 1000) {
     if (level === "low") level = "medium";
-    reasons.push(`Low popularity (${weeklyDownloads.toLocaleString()} weekly downloads)`);
-  } else if (weeklyDownloads > 1_000_000) {
-    reasons.push(`High popularity (${weeklyDownloads.toLocaleString()} weekly downloads)`);
+    reasons.push(`Low popularity (${downloads.toLocaleString()} weekly downloads)`);
+  } else if (downloads > 1_000_000) {
+    reasons.push(`High popularity (${downloads.toLocaleString()} weekly downloads)`);
   }
 
   if (reasons.length === 0) {
     reasons.push("Minor or patch update, no known issues");
   }
 
-  return { level, majorDelta, hasVulnerabilities: hasVulns, weeklyDownloads, reasons };
+  // `weeklyDownloads` stays a number in the output (0 = unknown) for compatibility.
+  return { level, majorDelta, hasVulnerabilities: hasVulns, weeklyDownloads: downloads ?? 0, reasons };
 }
 
 export async function fetchChangelog(packageName: string, repository?: string): Promise<string | null> {
