@@ -2,19 +2,41 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
-## Unreleased
+## 0.6.0 (unreleased)
+
+Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI checkouts, in pnpm and Yarn 2+ monorepos, and with linters and compilers excluded. A broken run never looks green.
+
+### Added
+
+- **Yarn 2+ (Berry) support.** Yarn 2+ has no `yarn outdated`. `scan`, `debt`, `plan`, `pr-description` and batch `upgrade` now find outdated packages by comparing declared ranges with the registry (`npmRegistryServer` from `.yarnrc.yml`, default registry.npmjs.org), with current versions from `yarn.lock`. Batch upgrades install with `yarn add` and keep pins and `yarn.lock` in step. This was verified with Yarn 4.19. Yarn 2+ vulnerability data is reported as unavailable instead of zero. (#63)
+- **pnpm and Yarn 2+ monorepos on cold clones.** Each workspace package reads its own importer or ranges from the root lockfile, including pnpm `catalog:` and `workspace:*`, without `node_modules`. (#63)
+- **Monorepo-wide exclusions.** A workspace package with no config file of its own uses the workspace root's `.upshiftrc.json` `exclude`/`ignore`. (#63)
+- **Bare scopes in exclude patterns.** `@types` and `@types/` now mean `@types/*`. Previously they matched nothing.
+- **Warning for negated exclude patterns.** `!eslint` is not supported. It matches nothing, and Upshift now says so instead of silently ignoring it.
+- **Weekly upgrade workflow.** The README has a GitHub Actions example (npm, pnpm, Yarn 2+, monorepos) built on `upgrade --all-minor --isolate --yes --report` and `pr-description --from-report`. The repo dogfoods it in `.github/workflows/upshift-weekly-upgrade.yml`. (#62)
 
 ### Fixes
 
-- **Yarn 2+ (Berry) projects.** Berry has no `yarn outdated`, so `scan` failed with "no error output", `debt` reported "No upgrade debt" and batch upgrades reported "All dependencies are up to date!". Outdated packages are now found by comparing declared ranges with the registry (`npmRegistryServer` from `.yarnrc.yml`), with current versions from `yarn.lock`. This also works on cold clones and in workspace packages. Berry vulnerability data is reported as unavailable instead of zero.
-- **yarn.lock parsing.** Berry's quoted multi-range keys (`"ms@npm:^2.0.0, ms@npm:^2.1.3":`) were missed. `npm:` aliases and `patch:` entries were filed under the wrong name. Workspace entries (`0.0.0-use.local`) could be read as versions.
-- **`debt` / `pr-description` no longer report a failed scan as "nothing outdated".** They exit `1` with the reason (`--json`: `{"error":{"code":"OUTDATED_FAILED",...}}`).
-- **No phantom debt from open ranges.** Without a lockfile entry, `current` comes from the package manager's in-range `wanted` before the range floor, so `>=1.0.0` is no longer treated as 1.0.0.
-- **Exclusions in monorepos.** A workspace package without its own config file uses the workspace root's `.upshiftrc.json` `exclude`/`ignore`.
+- **Batch `upgrade` exited `0` when the outdated check failed.** A registry auth error (`npm ERR! code E401`), a pnpm JSON error or unreadable output was read as "All dependencies are up to date!", so a scheduled job went green without doing anything. Batch upgrade now uses the same strict reader as `scan`: it exits `1` and reports `OUTDATED_FAILED` with the package manager's error.
+- **`debt` / `pr-description` no longer report a failed scan as "nothing outdated".** They exit `1` with the reason (`--json`: `{"error":{"code":"OUTDATED_FAILED",...}}`). (#63)
+- **yarn.lock parsing.** Berry's quoted multi-range keys (`"ms@npm:^2.0.0, ms@npm:^2.1.3":`) were missed. `npm:` aliases and `patch:` entries were filed under the wrong name. Workspace entries (`0.0.0-use.local`) could be read as versions. (#63)
+- **No phantom debt from open ranges.** Without a lockfile entry, `current` comes from the package manager's in-range `wanted` before the range floor, so `>=1.0.0` is no longer treated as 1.0.0. (#63)
 
 ### Docs
 
-- README: "Excluding packages" and "Fresh clones, lockfiles and monorepos" sections. `scan --help` and `plan --help` examples for `--exclude`.
+- README:
+  - "Excluding packages", covering glob rules and edge cases.
+  - "Fresh clones, lockfiles and monorepos".
+  - "Weekly upgrade PR with GitHub Actions".
+  - The exit-code contract, which now includes "outdated check failed → 1".
+- `scan --help` and `plan --help` examples for `--exclude`. (#63)
+- [docs/LAUNCH.md](docs/LAUNCH.md): the v0.6.0 release checklist and post-release smoke tests.
+
+### Tests
+
+- Exit-code contract suite for batch `upgrade`, `scan`, `debt` and `plan`, run through the real commands.
+- Glob edge cases for `--exclude`.
+- Yarn 4.19 and pnpm 10.28 monorepo fixtures. (#63)
 
 ## 0.5.9 (2026-12-12)
 

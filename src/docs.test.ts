@@ -91,7 +91,8 @@ function upshiftInvocations(md: string): string[][] {
   for (const span of prose.matchAll(/`([^`\n]+)`/g)) snippets.push(span[1]);
 
   const out: string[][] = [];
-  for (const s of snippets) {
+  // A shell line can chain commands (`upshift a || test -f x`, `upshift a && upshift b`): check each.
+  for (const s of snippets.flatMap((line) => line.split(/\s(?:\|\||&&|;|\|)\s/))) {
     const m = s.match(/(?:^|[\s;&|(])(?:npx\s+(?:-y\s+)?upshift-cli(?:@\S+)?|upshift)(?=\s|$)(.*)$/);
     if (!m) continue;
     out.push(m[1].trim().split(/\s+/).filter(Boolean));
@@ -166,6 +167,13 @@ describe("docs guard helpers", () => {
     expect(checkInvocation(program, ["scan", "--nope"])).toHaveLength(1);
     expect(checkInvocation(program, ["teleport"])).toEqual(['unknown command "teleport"']);
     expect(upshiftInvocations("```bash\nnpx upshift-cli@latest scan --json # hi\n```")).toEqual([["scan", "--json"]]);
+    expect(upshiftInvocations("```bash\nupshift upgrade --all --yes || test -f r.json\n```")).toEqual([
+      ["upgrade", "--all", "--yes"],
+    ]);
+    expect(upshiftInvocations("```bash\nupshift scan && upshift plan --json\n```")).toEqual([
+      ["scan"],
+      ["plan", "--json"],
+    ]);
   });
 });
 

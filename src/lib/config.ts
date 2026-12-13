@@ -289,9 +289,11 @@ export function parseTestCommand(tc: string | string[] | undefined): string[] | 
 export function matchPackagePattern(name: string, patterns: readonly string[]): string | null {
   for (const pattern of patterns) {
     if (pattern === name) return pattern;
-    if (!pattern.includes("*") && !pattern.includes("?")) continue;
+    // A bare scope ("@types" or "@types/") can't be a package name: it means the whole scope.
+    const glob = /^@[^/*?]+\/?$/.test(pattern) ? `${pattern.replace(/\/$/, "")}/*` : pattern;
+    if (!glob.includes("*") && !glob.includes("?")) continue;
     let re = "";
-    for (const ch of pattern) {
+    for (const ch of glob) {
       if (ch === "*") re += ".*";
       else if (ch === "?") re += ".";
       else re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");

@@ -89,6 +89,24 @@ describe("getOutdatedPackages", () => {
     expect(runCommand).toHaveBeenCalledWith("yarn", ["outdated", "--json"], TMP, [0, 1]);
   });
 
+  it("throws OUTDATED_FAILED when the package manager fails (it used to read that as 'up to date')", async () => {
+    vi.mocked(runCommand).mockResolvedValueOnce({
+      stdout: "",
+      stderr: "npm ERR! code E401\nnpm ERR! Unable to authenticate",
+      exitCode: 1,
+    });
+    await expect(getOutdatedPackages(TMP, "npm")).rejects.toMatchObject({
+      code: "OUTDATED_FAILED",
+      message: expect.stringContaining("E401"),
+    });
+    vi.mocked(runCommand).mockResolvedValueOnce({
+      stdout: JSON.stringify({ error: { code: "ERR_PNPM_FETCH_401", summary: "Unauthorized" } }),
+      stderr: "",
+      exitCode: 1,
+    });
+    await expect(getOutdatedPackages(TMP, "pnpm")).rejects.toMatchObject({ code: "OUTDATED_FAILED" });
+  });
+
   it("maps npm JSON fields correctly and invokes runCommand with allowed exit codes [0, 1]", async () => {
     const fixture = JSON.stringify({
       react: {

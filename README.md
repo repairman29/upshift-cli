@@ -191,7 +191,66 @@ upshift pr-description --from-report upshift-report.json --output pr-body.md
 - `--all-minor` upgrades exact pins within their major, and still applies in-range minor/patch updates to packages whose latest is a new major.
 - `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (each with `stage` and `reason`), `tests` and `rolledBack`.
 - Pinned tooling (linters, compilers) stays put with an `exclude` list in `.upshiftrc.json`. No flags or post-processing are needed in the workflow; see [Excluding packages](#excluding-packages).
-- **Exit codes:** `0` when every planned upgrade landed (or there was nothing to do); `1` when any upgrade failed, tests failed, or the run was refused. With `--isolate`, a `1` can still leave passing upgrades applied. Commit them and read the report.
+- **Exit codes:** `0` when every planned upgrade landed, there was nothing to do, or every candidate was excluded. `1` when any upgrade failed, tests failed, the run was refused, or the outdated check itself failed (for example a registry auth error). A broken check is never reported as "up to date". With `--isolate`, a `1` can still leave passing upgrades applied. Commit them and read the report.
+
+### Weekly upgrade PR with GitHub Actions
+
+Every Monday, this workflow applies minor/patch upgrades one at a time, keeps the ones whose tests pass and opens a PR for a human to review. Keep linters and compilers in `.upshiftrc.json` so the workflow needs no extra flags:
+
+```json
+{ "exclude": ["eslint", "@typescript-eslint/*", "typescript"] }
+```
+
+```yaml
+# .github/workflows/upshift-weekly.yml
+name: Weekly dependency upgrades
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm install -g upshift-cli@latest
+
+      # Exit 1 with a report: some upgrades failed, and the ones that passed are kept (open the PR).
+      # Exit 1 without a report: the run itself failed (e.g. registry auth). Fail the job.
+      - name: Upgrade (minor/patch, tested one by one)
+        run: upshift upgrade --all-minor --isolate --yes --report upshift-report.json || test -f upshift-report.json
+
+      - run: upshift pr-description --from-report upshift-report.json --output pr-body.md
+
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: upshift/weekly
+          title: "chore(deps): weekly minor/patch upgrades"
+          commit-message: "chore(deps): weekly minor/patch upgrades (upshift)"
+          body-path: pr-body.md
+          add-paths: |
+            package.json
+            package-lock.json
+```
+
+The PR body lists what was upgraded, what failed and why (install or test stage), and what was excluded. `create-pull-request` opens nothing when the run changed no files.
+
+**pnpm.** Add `- uses: pnpm/action-setup@v4` before `setup-node`, set `cache: pnpm`, install with `pnpm install --frozen-lockfile`, and commit `pnpm-lock.yaml`.
+
+**Yarn 2+ (Berry).** Run `corepack enable` before `setup-node`, set `cache: yarn`, install with `yarn install --immutable`, and commit `yarn.lock`. Upshift finds Yarn 2+ updates through the registry (`npmRegistryServer` in `.yarnrc.yml`), because Yarn 2+ has no `yarn outdated`.
+
+**Monorepos.** Add one job step per workspace with `--cwd packages/<name>`, or use a matrix. A `.upshiftrc.json` at the workspace root applies to every package that has no config file of its own.
+
+**Scan only.** For a scheduled report without upgrades, `upshift schedule install` writes a scan workflow to `.github/workflows/upshift.yml`. The [GitHub Action](#github-action) scans pull requests.
 
 ## Excluding packages
 
@@ -211,7 +270,8 @@ upshift plan --exclude "*eslint*"
 }
 ```
 
-- **Patterns:** an exact package name, or a glob. `*` matches any run of characters, including `/`, so `@typescript-eslint/*`, `@types/*` and `*eslint*` all work. `?` matches exactly one character. Quote globs in the shell.
+- **Patterns:** an exact package name, or a glob. `*` matches any run of characters, including `/`, so `@typescript-eslint/*`, `@types/*` and `*eslint*` all work. `*` also matches nothing, so `eslint*` covers `eslint` itself. `?` matches exactly one character. A bare scope (`@types` or `@types/`) means every package in it. Quote globs in the shell.
+- **Exact means exact:** `react` does not exclude `react-dom`; use `react*`. Matching is case-sensitive, like npm package names. Negation (`!eslint`) is not supported. Such a pattern matches nothing, and Upshift warns about it.
 - **`exclude` and `ignore` are aliases.** Both apply to `scan`, `plan` and batch `upgrade`. `scan.exclude` applies to `scan` only. Patterns from the config file and from `--exclude` are combined.
 - **Reported, not hidden:** excluded packages are listed as `Skipped N excluded packages: ...` and appear under `excluded` in `--json` output and in `--report` files. When nothing is excluded, the JSON has no `excluded` key.
 - **Batch only for `upgrade`:** `upshift upgrade <package> --exclude ...` is refused. Naming a package explicitly upgrades it even if the config excludes it, with a warning.
@@ -230,7 +290,9 @@ upshift plan --exclude "*eslint*"
 - **Upgrade** a dependency and **run tests**; **roll back** on failure (package.json + lockfile)
 - **Explain** breaking changes (`explain`, optional `--ai`); **risk** scores and changelogs
 - **Fix** with AI-suggested code changes (`fix`, `--dry-run` supported)
-- **Scan** outdated / vulnerable packages (npm, Yarn 1 and 2+, pnpm, Bun; plus Python, Ruby, Go for scan)
+- **Scan** outdated / vulnerable packages (npm, Yarn 1 and 2+, pnpm, Bun, including monorepo workspaces and fresh clones without `node_modules`; plus Python, Ruby, Go for scan)
+- **Exclude** linters, compilers or whole scopes from scans, plans and batch upgrades (`--exclude` or `.upshiftrc.json`)
+- **Weekly upgrade PRs** from GitHub Actions: tested one package at a time, with a JSON report and a ready-made PR description
 - **Suggest** / **plan** ordered upgrades; **migration templates** (React, Next, Vue, …)
 - **Radar** reports for a **central dependency health** view
 
