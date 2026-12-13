@@ -7,6 +7,7 @@ import { getBunOutdated, resolvePackageManager, type PackageManager } from "./pa
 import { normalizeOutdated, formatCurrent, type CurrentSource } from "./locked-versions.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns, type ExcludedPackage } from "./exclude.js";
 import { summarizeVulnerabilityCounts } from "./health-score.js";
+import { getYarnBerryOutdated, isYarnBerry } from "./yarn-berry.js";
 import {
   detectEcosystem,
   getPythonOutdated,
@@ -55,17 +56,29 @@ async function uploadReport(uploadUrl: string, token: string, report: Record<str
   }
 }
 
-/** Returns raw scan data for use by suggest/plan/Radar. Node only. */
-export async function runScanForSuggest(cwd: string): Promise<{
+export type ScanData = {
   packageManager: string;
   outdated: OutdatedEntry[];
   vulnerabilities: VulnerabilitySummary | null;
-} | null> {
+};
+
+/**
+ * Raw scan data that throws when the outdated check fails, so callers can't mistake a failed scan
+ * for "everything is current" (debt and pr-description used to). Node only.
+ */
+export async function runScanData(cwd: string, opts: { vulnerabilities?: boolean } = {}): Promise<ScanData> {
+  const packageManager = detectPackageManager(cwd);
+  const outdated = await getOutdatedDependencies(packageManager, cwd);
+  // Vulnerability data is optional here: an audit failure means "unavailable" (null), not a failed scan.
+  const vulnerabilities =
+    opts.vulnerabilities === false ? null : await getVulnerabilities(packageManager, cwd).catch(() => null);
+  return { packageManager, outdated, vulnerabilities };
+}
+
+/** Returns raw scan data for use by suggest/plan/Radar, or null if the scan failed. Node only. */
+export async function runScanForSuggest(cwd: string): Promise<ScanData | null> {
   try {
-    const packageManager = detectPackageManager(cwd);
-    const outdated = await getOutdatedDependencies(packageManager, cwd);
-    const vulnerabilities = await getVulnerabilities(packageManager, cwd);
-    return { packageManager, outdated, vulnerabilities };
+    return await runScanData(cwd);
   } catch {
     return null;
   }
@@ -399,6 +412,8 @@ async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: s
   }
 
   if (packageManager === "yarn") {
+    // Yarn 2+ has no `outdated` command: compare declared ranges with the registry instead.
+    if (isYarnBerry(cwd)) return getYarnBerryOutdated(cwd);
     // yarn outdated --json outputs NDJSON with type: "table"
     const result = await runCommand("yarn", ["outdated", "--json"], cwd, [0, 1]);
     const stdout = result.stdout.trim();
@@ -500,6 +515,9 @@ async function getVulnerabilities(packageManager: PackageManager, cwd: string): 
   }
 
   if (packageManager === "yarn") {
+    // Yarn 2+ replaced `yarn audit` with `yarn npm audit` (different output): report "unavailable"
+    // rather than parsing nothing into a false zero.
+    if (isYarnBerry(cwd)) return null;
     // yarn audit --json outputs NDJSON with advisories
     const result = await runCommand("yarn", ["audit", "--json"], cwd, [0, 1, 2, 4, 8, 16]);
     const stdout = result.stdout.trim();

@@ -27,6 +27,20 @@ export function scanCommand(): Command {
       collectExclude,
       []
     )
+    .addHelpText(
+      "after",
+      `
+Excluding packages:
+  Patterns are names or globs ("*" also matches "/"). They add to .upshiftrc.json
+  "exclude" / "ignore" (both apply to scan, plan and batch upgrade) and "scan": { "exclude": [...] }
+  (scan only). In a workspace package, the workspace root's .upshiftrc.json applies unless the package has its own.
+
+Examples:
+  upshift scan                                          # outdated packages + vulnerabilities
+  upshift scan --json                                   # machine-readable (excluded packages under "excluded")
+  upshift scan --exclude "@types/*" --exclude eslint,typescript
+  upshift scan --cwd packages/web                       # one workspace; versions come from the root lockfile`
+    )
     .action(async (options) => {
       validateOrExit(fsPathSchema, options.cwd);
       if (options.report) validateOrExit(fsPathSchema, options.report);

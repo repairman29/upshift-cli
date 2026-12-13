@@ -6,7 +6,10 @@
  * exact package name or a glob: `*` matches any run of characters (including `/`, so
  * `@typescript-eslint/*` and `*eslint*` both work) and `?` matches one character.
  */
-import { loadConfig, matchPackagePattern, type UpshiftConfig } from "./config.js";
+import { existsSync } from "fs";
+import path from "path";
+import { CONFIG_FILES, loadConfig, matchPackagePattern, type UpshiftConfig } from "./config.js";
+import { findWorkspaceRoot } from "./monorepo.js";
 
 export type ExcludeScope = "upgrade" | "plan" | "scan";
 
@@ -42,9 +45,26 @@ export function configExcludePatterns(config: UpshiftConfig, scope: ExcludeScope
   return [...new Set(patterns.map((p) => p.trim()).filter(Boolean))];
 }
 
+/**
+ * The directory whose config file holds exclusions for `cwd`: `cwd` itself if it has a config file,
+ * else, for a workspace package, the workspace root (so one root `.upshiftrc.json` covers
+ * `upshift scan --cwd packages/web`). A package's own config file wins over the root's.
+ */
+export function excludeConfigDir(cwd: string): string {
+  const hasConfig = (dir: string) => CONFIG_FILES.some((f) => existsSync(path.join(dir, f)));
+  if (hasConfig(cwd)) return cwd;
+  let root: string | null = null;
+  try {
+    root = findWorkspaceRoot(cwd)?.root ?? null;
+  } catch {
+    root = null;
+  }
+  return root && path.resolve(root) !== path.resolve(cwd) && hasConfig(root) ? root : cwd;
+}
+
 /** Every pattern that applies to `scope` in `cwd`: the config file's, then the CLI's. */
 export function resolveExcludePatterns(cwd: string, scope: ExcludeScope, cliPatterns: string[] = []): string[] {
-  return [...new Set([...configExcludePatterns(loadConfig(cwd), scope), ...cliPatterns])];
+  return [...new Set([...configExcludePatterns(loadConfig(excludeConfigDir(cwd)), scope), ...cliPatterns])];
 }
 
 /** Split entries into those to keep and those excluded (with the pattern that excluded each). */

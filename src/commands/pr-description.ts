@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { isMajorBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
-import { runScanForSuggest } from "../lib/scan.js";
+import { runScanData } from "../lib/scan.js";
 import type { BatchReport } from "../lib/batch-upgrade.js";
 
 export function prDescriptionCommand(): Command {
@@ -39,10 +39,10 @@ export function prDescriptionCommand(): Command {
       const spinner = ora("Scanning for pending upgrades...").start();
 
       try {
-        const data = await runScanForSuggest(options.cwd);
+        const data = await runScanData(options.cwd);
         spinner.stop();
 
-        if (!data || data.outdated.length === 0) {
+        if (data.outdated.length === 0) {
           console.log(chalk.gray("No outdated dependencies found."));
           return;
         }

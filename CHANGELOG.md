@@ -2,6 +2,20 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
+## Unreleased
+
+### Fixes
+
+- **Yarn 2+ (Berry) projects.** Berry has no `yarn outdated`, so `scan` failed with "no error output", `debt` reported "No upgrade debt" and batch upgrades reported "All dependencies are up to date!". Outdated packages are now found by comparing declared ranges with the registry (`npmRegistryServer` from `.yarnrc.yml`), with current versions from `yarn.lock`. This also works on cold clones and in workspace packages. Berry vulnerability data is reported as unavailable instead of zero.
+- **yarn.lock parsing.** Berry's quoted multi-range keys (`"ms@npm:^2.0.0, ms@npm:^2.1.3":`) were missed. `npm:` aliases and `patch:` entries were filed under the wrong name. Workspace entries (`0.0.0-use.local`) could be read as versions.
+- **`debt` / `pr-description` no longer report a failed scan as "nothing outdated".** They exit `1` with the reason (`--json`: `{"error":{"code":"OUTDATED_FAILED",...}}`).
+- **No phantom debt from open ranges.** Without a lockfile entry, `current` comes from the package manager's in-range `wanted` before the range floor, so `>=1.0.0` is no longer treated as 1.0.0.
+- **Exclusions in monorepos.** A workspace package without its own config file uses the workspace root's `.upshiftrc.json` `exclude`/`ignore`.
+
+### Docs
+
+- README: "Excluding packages" and "Fresh clones, lockfiles and monorepos" sections. `scan --help` and `plan --help` examples for `--exclude`.
+
 ## 0.5.9 (2026-12-12)
 
 ### Added
