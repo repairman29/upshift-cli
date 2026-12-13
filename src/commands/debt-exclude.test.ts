@@ -4,7 +4,7 @@
  * matches what the weekly upgrade job is actually allowed to touch.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import os from "os";
 import path from "path";
 import { debtCommand } from "./debt.js";
@@ -173,6 +173,10 @@ describe("debt --exclude", () => {
     project({ exclude: ["react", "eslint"] });
     writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "root", workspaces: ["packages/*"] }));
     project(undefined, "packages/web");
+    // Installed: npm links the workspace package into the root's node_modules (without that link
+    // `npm outdated` prints {} and upshift asks the registry instead; see npm-workspace.test.ts).
+    mkdirSync(path.join(dir, "node_modules"));
+    symlinkSync(path.join(dir, "packages/web"), path.join(dir, "node_modules/app"), "dir");
     expect(await debt(["--json"], "packages/web")).toBe(0);
     expect(names()).toEqual(["@types/node", "ms"]);
   });

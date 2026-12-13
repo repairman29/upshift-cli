@@ -8,7 +8,8 @@ import { normalizeOutdated, formatCurrent, type CurrentSource } from "./locked-v
 import { formatExcluded, partitionExcluded, resolveExcludePatterns, type ExcludedPackage } from "./exclude.js";
 import { summarizeVulnerabilityCounts } from "./health-score.js";
 import { fetchWithRetry, fetchWithTimeout } from "./http.js";
-import { getYarnBerryOutdated, isYarnBerry } from "./yarn-berry.js";
+import { getRegistryOutdated, getYarnBerryOutdated, isYarnBerry, npmRegistry } from "./yarn-berry.js";
+import { npmWorkspaceContext } from "./npm-workspace.js";
 import {
   detectEcosystem,
   getPythonOutdated,
@@ -401,16 +402,35 @@ async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: s
   assertPackageJsonParses(cwd);
 
   if (packageManager === "npm") {
+    const ws = npmWorkspaceContext(cwd);
+    if (ws && !ws.installed) {
+      // `npm outdated` prints {} for a workspace package until it is installed (see npm-workspace.ts):
+      // compare the declared ranges with the registry; `current` comes from package-lock.json.
+      return getRegistryOutdated(cwd, { label: "npm", registry: npmRegistry(cwd), skip: ws.linkedSiblings });
+    }
     const result = await runCommand("npm", ["outdated", "--json"], cwd, [0, 1]);
-    const parsed = parseOutdatedJson("npm", cwd, result);
+    let parsed: ReturnType<typeof parseOutdatedJson>;
+    try {
+      parsed = parseOutdatedJson("npm", cwd, result);
+    } catch (err) {
+      // npm loads every workspace's package.json, so one broken sibling fails the whole run with
+      // errors like "Exit prior to config file resolving". Name the file that needs fixing.
+      const bad = ws?.invalidWorkspaces ?? [];
+      if (bad.length && err instanceof Error) {
+        err.message += ` (workspace package.json that npm cannot read: ${bad.map((b) => b.path).join(", ")})`;
+      }
+      throw err;
+    }
 
-    return Object.entries(parsed).map(([name, info]) => ({
-      name,
-      current: info.current,
-      wanted: info.wanted,
-      latest: info.latest,
-      type: info.type,
-    }));
+    return Object.entries(parsed)
+      .filter(([name]) => !ws?.linkedSiblings.has(name))
+      .map(([name, info]) => ({
+        name,
+        current: info.current,
+        wanted: info.wanted,
+        latest: info.latest,
+        type: info.type,
+      }));
   }
 
   if (packageManager === "yarn") {

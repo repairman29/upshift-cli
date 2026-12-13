@@ -283,7 +283,12 @@ upshift debt --exclude typescript             # debt for what you actually plan 
 `scan`, `debt`, `plan` and batch `upgrade` work without `node_modules` (a fresh CI checkout). The installed version is read from the lockfile: `package-lock.json`, `pnpm-lock.yaml` (including `catalog:` and per-workspace importers), `yarn.lock` (Yarn 1 and Yarn 2+), or `bun.lock`. It falls back to `package.json` when there is no lockfile. Such versions are marked `(from lockfile)` / `currentSource` in JSON. In a workspace package, the lockfile at the workspace root is used.
 
 - **Yarn 2+ (Berry)** has no `yarn outdated`. Upshift compares each declared range with the registry instead, using `npmRegistryServer` from `.yarnrc.yml` if it is set, otherwise registry.npmjs.org. `workspace:`, `portal:`, `patch:` and other non-registry dependencies are skipped. Yarn 2+ vulnerability data is reported as unavailable, not as zero.
-- **npm** reports neither devDependencies nor workspace packages until `npm ci` has run. Install first for a complete npm workspace scan.
+- **npm workspaces.** Before `npm install` / `npm ci`, `npm outdated` prints `{}` at the workspace root and in every workspace package. Upshift detects this case: there is no `node_modules` at the root, or the package has no `node_modules/<name>` link. It then compares each declared range with the registry instead, using `npm_config_registry` or `registry=` in `.npmrc` (in the package, the workspace root or your home directory), otherwise registry.npmjs.org. Current versions come from `package-lock.json`. Dependencies that npm links to a sibling workspace (`workspace:`, `file:`, `link:`, or a range the sibling's version satisfies) are never compared with a same-named registry package. If the registry can't be reached, the check fails instead of reporting "up to date".
+- **Malformed files fail loudly.** These exit `1` with the file named:
+  - an invalid `package.json` (`INVALID_PACKAGE_JSON`), including a broken sibling workspace that makes npm fail;
+  - an invalid `pnpm-workspace.yaml` (`INVALID_MONOREPO_CONFIG` from `workspaces`).
+
+  An unreadable lockfile falls back to the versions declared in `package.json`.
 - If the outdated check itself fails, `debt` and `pr-description` exit `1` with the reason. They never report "no upgrade debt" for a scan that didn't run.
 
 ## `upshift plan --json` output

@@ -69,6 +69,26 @@ describe("parsePnpmWorkspaceYaml", () => {
     expect(parsePnpmWorkspaceYaml("")).toEqual([]);
   });
 
+  it("throws on a half-quoted pattern instead of returning a glob that matches nothing", () => {
+    expect(() => parsePnpmWorkspaceYaml('packages:\n  - "packages/*\n')).toThrow(
+      /line 2: unterminated quoted string "packages\/\*/
+    );
+    expect(() => parsePnpmWorkspaceYaml("packages:\n  - apps/*'\n")).toThrow(/line 2: unterminated/);
+    expect(() => parsePnpmWorkspaceYaml("packages: ['a/*', \"b/*]\n")).toThrow(/line 1: unterminated/);
+  });
+
+  it("throws on an unterminated flow list or a scalar `packages:` value", () => {
+    expect(() => parsePnpmWorkspaceYaml("packages: ['a/*',\n  'b/*'\n")).toThrow(/line 1: unterminated \[ list/);
+    expect(() => parsePnpmWorkspaceYaml("packages: packages/*\n")).toThrow(/must be a list of globs/);
+    expect(parsePnpmWorkspaceYaml("packages:   # none yet\n")).toEqual([]);
+    expect(parsePnpmWorkspaceYaml("packages: []\n")).toEqual([]);
+  });
+
+  it("surfaces a malformed pnpm-workspace.yaml as INVALID_MONOREPO_CONFIG", () => {
+    write("pnpm-workspace.yaml", 'packages:\n  - "packages/*\n');
+    expect(() => detectMonorepo(root)).toThrow(/pnpm-workspace\.yaml: invalid YAML on line 2/);
+  });
+
   it("strips a UTF-8 BOM", () => {
     expect(parsePnpmWorkspaceYaml("﻿packages:\n  - libs/*\n")).toEqual(["libs/*"]);
   });
