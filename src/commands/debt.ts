@@ -5,6 +5,7 @@ import ora from "ora";
 import { runScanData } from "../lib/scan.js";
 import { formatCurrent, type CurrentSource } from "../lib/locked-versions.js";
 import { writeJson, writeJsonError } from "../lib/json-output.js";
+import { collectExclude, formatExcluded, partitionExcluded, resolveExcludePatterns } from "../lib/exclude.js";
 
 /** Rough effort in engineer-hours to upgrade one package */
 const UPGRADE_EFFORT = {
@@ -48,6 +49,21 @@ export function debtCommand(): Command {
     .option("--cwd <path>", "Project directory", process.cwd())
     .option("--hourly-rate <rate>", "Engineer hourly rate in USD", "150")
     .option("--json", "Output as JSON")
+    .option(
+      "--exclude <pattern>",
+      "Leave packages out of the debt (name or glob like @types/*; repeatable or comma-separated). Adds to .upshiftrc.json exclude/ignore",
+      collectExclude,
+      []
+    )
+    .addHelpText(
+      "after",
+      `
+Examples:
+  upshift debt                                          # effort and cost to reach latest
+  upshift debt --json --hourly-rate 120
+  upshift debt --exclude typescript --exclude "@typescript-eslint/*"
+                                                        # or list them in .upshiftrc.json "exclude": [...]`
+    )
     .action(async (options) => {
       const spinner = ora("Calculating upgrade debt...").start();
 
@@ -56,10 +72,21 @@ export function debtCommand(): Command {
         const data = await runScanData(options.cwd, { vulnerabilities: false });
         spinner.stop();
 
+        // Same exclusions as plan and batch upgrade: config exclude/ignore + --exclude (not scan.exclude).
+        const { kept: outdated, excluded } = partitionExcluded(
+          data.outdated,
+          resolveExcludePatterns(options.cwd, "debt", options.exclude ?? [])
+        );
+        // `excluded` only appears when something was excluded, so the schema is otherwise unchanged.
+        const excludedJson = excluded.length ? { excluded } : {};
+        const printExcluded = () => {
+          if (excluded.length) console.log(chalk.gray(`  ${formatExcluded(excluded)}\n`));
+        };
+
         const parsedRate = parseFloat(options.hourlyRate);
         const hourlyRate = Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 150;
 
-        if (data.outdated.length === 0) {
+        if (outdated.length === 0) {
           if (options.json) {
             // Same schema as the non-empty case so consumers never have to special-case "no debt".
             writeJson({
@@ -69,16 +96,24 @@ export function debtCommand(): Command {
               hourlyRate,
               breakdown: { major: 0, minor: 0, patch: 0 },
               entries: [],
+              ...excludedJson,
             });
             return;
           }
-          console.log(chalk.green("\n  ✔ No upgrade debt — all dependencies current.\n"));
+          console.log(
+            chalk.green(
+              excluded.length
+                ? "\n  ✔ No upgrade debt outside your excluded packages.\n"
+                : "\n  ✔ No upgrade debt — all dependencies current.\n"
+            )
+          );
+          printExcluded();
           return;
         }
 
         const entries: DebtEntry[] = [];
 
-        for (const pkg of data.outdated) {
+        for (const pkg of outdated) {
           // `current` is filled from the lockfile when node_modules is absent; if it is still unknown,
           // the in-range `wanted` version has the same major, so a 5→10 jump is never called "patch".
           const bumpType: DebtEntry["bumpType"] =
@@ -121,6 +156,7 @@ export function debtCommand(): Command {
                 hourlyRate,
                 breakdown: { major: majorEntries.length, minor: minorEntries.length, patch: patchEntries.length },
                 entries,
+                ...excludedJson,
               },
               null,
               2
@@ -180,6 +216,7 @@ export function debtCommand(): Command {
           console.log(chalk.gray(`    upshift migrate <pkg>             # guided major upgrade with codemod`));
         console.log(chalk.gray(`    upshift plan                       # dependency-ordered upgrade plan`));
         console.log("");
+        printExcluded();
       } catch (err) {
         spinner.fail("Debt calculation failed");
         if (options.json) writeJsonError(err, "DEBT_FAILED");
