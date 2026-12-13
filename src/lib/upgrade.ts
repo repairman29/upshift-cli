@@ -11,6 +11,7 @@ import { runPythonUpgrade } from "./upgrade-python.js";
 import { runRubyUpgrade } from "./upgrade-ruby.js";
 import { runGoUpgrade } from "./upgrade-go.js";
 import { emitAuditEvent } from "./audit-log.js";
+import { fetchWithTimeout } from "./http.js";
 import { createManifestBackup, latestBackupDir, restoreBackupFiles } from "./backup.js";
 import { installInterruptRollback, type InterruptGuard } from "./interrupt-guard.js";
 import { findPeerConflicts, formatPeerConflictHelp, toPeerConflictError, type PeerConflict } from "./peer-deps.js";
@@ -545,20 +546,28 @@ async function promptApproval(
   });
 }
 
+/** An approval webhook may wait for a human: allow longer than a registry call, but never forever. */
+export const APPROVAL_WEBHOOK_TIMEOUT_MS = 60_000;
+
 async function callApprovalWebhook(
   url: string,
   payload: { packageName: string; currentVersion?: string; targetVersion?: string; cwd: string }
 ): Promise<boolean> {
   try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        event: "upgrade_proposed",
-        ...payload,
-        timestamp: new Date().toISOString(),
-      }),
-    });
+    // Bounded: a webhook that never answers is "not approved" (fail closed), never a hung upgrade.
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event: "upgrade_proposed",
+          ...payload,
+          timestamp: new Date().toISOString(),
+        }),
+      },
+      APPROVAL_WEBHOOK_TIMEOUT_MS
+    );
     return res.ok;
   } catch {
     return false;

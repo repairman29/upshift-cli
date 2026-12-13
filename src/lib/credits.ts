@@ -3,6 +3,7 @@ import path from "path";
 import os from "os";
 import chalk from "chalk";
 import { isUnmeteredBYOK } from "./ai.js";
+import { fetchWithTimeout } from "./http.js";
 
 type CreditState = {
   balance: number;
@@ -164,7 +165,7 @@ async function consumeOrgRemote(
   count: number = 1
 ): Promise<boolean> {
   try {
-    const response = await fetch(`${endpoint}/credits/consume-org`, {
+    const response = await fetchWithTimeout(`${endpoint}/credits/consume-org`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -188,7 +189,7 @@ async function consumeOrgRemote(
 
 async function consumeRemote(endpoint: string, token: string, action: string, count: number = 1): Promise<boolean> {
   try {
-    const response = await fetch(`${endpoint}/credits/consume`, {
+    const response = await fetchWithTimeout(`${endpoint}/credits/consume`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

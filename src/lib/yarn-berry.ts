@@ -10,7 +10,7 @@
 import { existsSync, readFileSync } from "fs";
 import path from "path";
 import semver from "semver";
-import { fetchWithTimeout } from "./http.js";
+import { fetchWithRetry } from "./http.js";
 import { findLockfileRoot, findWorkspaceRoot } from "./monorepo.js";
 
 /** `current` is "" here: the caller fills it from yarn.lock (see normalizeOutdated). */
@@ -105,7 +105,7 @@ type Packument = { "dist-tags"?: { latest?: unknown }; versions?: Record<string,
 async function fetchPackument(registry: string, pkg: string): Promise<Packument> {
   // Scoped names keep the "@" and encode the "/": @scope%2fname
   const url = `${registry}/${pkg.startsWith("@") ? "@" + encodeURIComponent(pkg.slice(1)) : encodeURIComponent(pkg)}`;
-  const res = await fetchWithTimeout(url, { headers: { Accept: "application/vnd.npm.install-v1+json" } });
+  const res = await fetchWithRetry(url, { headers: { Accept: "application/vnd.npm.install-v1+json" } });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim());
   return (await res.json()) as Packument;
 }

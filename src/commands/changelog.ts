@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
-import { fetchWithTimeout, isTimeoutError } from "../lib/http.js";
+import { fetchWithRetry, fetchWithTimeout, isTimeoutError } from "../lib/http.js";
 
 interface NpmPackageData {
   versions?: Record<string, { description?: string }>;
@@ -151,13 +151,13 @@ async function getInstalledVersion(packageName: string, cwd: string): Promise<st
 }
 
 async function fetchNpmMeta(packageName: string): Promise<NpmPackageData> {
-  const res = await fetch(`https://registry.npmjs.org/${packageName}/latest`);
+  const res = await fetchWithRetry(`https://registry.npmjs.org/${packageName}/latest`);
   if (!res.ok) throw new Error(`npm registry returned ${res.status} for ${packageName}`);
   return res.json() as Promise<NpmPackageData>;
 }
 
 async function getLatestVersion(packageName: string): Promise<string> {
-  const res = await fetch(`https://registry.npmjs.org/${packageName}/latest`);
+  const res = await fetchWithRetry(`https://registry.npmjs.org/${packageName}/latest`);
   if (!res.ok) return "latest";
   const data = (await res.json()) as { version?: string };
   return data.version ?? "latest";

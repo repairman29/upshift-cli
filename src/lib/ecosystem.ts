@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
 import { getUserAgent } from "./version.js";
+import { fetchWithRetry } from "./http.js";
 
 export type Ecosystem = "node" | "python" | "ruby" | "go" | "rust";
 
@@ -146,7 +147,7 @@ function extractPinnedVersion(specifier: string): string | null {
 /** Query PyPI JSON API for the latest version of a package. */
 async function queryPyPI(name: string): Promise<string | null> {
   try {
-    const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`, {
+    const res = await fetchWithRetry(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`, {
       headers: { Accept: "application/json", "User-Agent": getUserAgent() },
     });
     if (!res.ok) return null;
@@ -295,7 +296,7 @@ export async function detectPythonDiamondConflicts(cwd: string): Promise<Diamond
       await Promise.allSettled(
         depsToCheck.map(async ({ name: depName }) => {
           try {
-            const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(depName)}/json`, {
+            const res = await fetchWithRetry(`https://pypi.org/pypi/${encodeURIComponent(depName)}/json`, {
               headers: { Accept: "application/json", "User-Agent": getUserAgent() },
             });
             if (!res.ok) return;
@@ -432,7 +433,7 @@ function parseCargoToml(content: string): Array<{ name: string; version: string 
 /** Query crates.io API for the latest version of a crate. */
 async function queryCratesIo(name: string): Promise<string | null> {
   try {
-    const res = await fetch(`https://crates.io/api/v1/crates/${encodeURIComponent(name)}`, {
+    const res = await fetchWithRetry(`https://crates.io/api/v1/crates/${encodeURIComponent(name)}`, {
       headers: {
         Accept: "application/json",
         "User-Agent": getUserAgent(),

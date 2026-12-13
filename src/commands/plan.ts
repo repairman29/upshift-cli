@@ -29,6 +29,10 @@ export function planCommand(): Command {
       `
 Patterns from --exclude add to .upshiftrc.json "exclude" / "ignore" (names or globs; "*" also matches "/").
 
+--json prints { packageManager, mode, steps: [{ order, name, current, target, upgradeType, risk, reason }] }
+(+ "excluded" when packages were left out). With nothing outdated it is { steps: [], message }.
+On failure: exit 1, the error on stderr, nothing on stdout. Full contract: README "upshift plan --json output".
+
 Examples:
   upshift plan                                          # every outdated package, in upgrade order
   upshift plan --mode minor --json

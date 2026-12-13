@@ -1,4 +1,5 @@
 import { redactError } from "./redact.js";
+import { fetchWithTimeout } from "./http.js";
 
 export type NotificationChannel = "slack" | "discord" | "webhook";
 
@@ -138,7 +139,7 @@ async function sendSlackNotification(
   };
 
   try {
-    const res = await fetch(webhookUrl, {
+    const res = await fetchWithTimeout(webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(slackPayload),
@@ -223,7 +224,7 @@ async function sendDiscordNotification(payload: NotificationPayload, webhookUrl:
   };
 
   try {
-    const res = await fetch(webhookUrl, {
+    const res = await fetchWithTimeout(webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(discordPayload),
@@ -249,7 +250,7 @@ async function sendGenericWebhook(
   headers?: Record<string, string>
 ): Promise<NotificationResult> {
   try {
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

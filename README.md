@@ -286,6 +286,66 @@ upshift debt --exclude typescript             # debt for what you actually plan 
 - **npm** reports neither devDependencies nor workspace packages until `npm ci` has run. Install first for a complete npm workspace scan.
 - If the outdated check itself fails, `debt` and `pr-description` exit `1` with the reason. They never report "no upgrade debt" for a scan that didn't run.
 
+## `upshift plan --json` output
+
+`upshift plan --json` prints one JSON document on stdout:
+
+```json
+{
+  "packageManager": "npm",
+  "mode": "all",
+  "steps": [
+    {
+      "order": 1,
+      "name": "react",
+      "current": "18.3.1",
+      "target": "19.3.1",
+      "upgradeType": "major",
+      "risk": "high",
+      "reason": "Major or high risk—upgrade first and run tests"
+    }
+  ],
+  "excluded": [{ "name": "eslint", "pattern": "eslint" }]
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `packageManager` | string | `npm`, `yarn`, `pnpm` or `bun` |
+| `mode` | string | `all`, `minor` or `patch`, as passed with `--mode` |
+| `steps` | array | Upgrades in the recommended order, always present |
+| `steps[].order` | number | 1, 2, 3, … in array order |
+| `steps[].name` | string | Package name as declared in `package.json` |
+| `steps[].current` | string | Installed version; without `node_modules`, the lockfile version |
+| `steps[].target` | string | Latest version on the registry |
+| `steps[].upgradeType` | string | `major`, `minor` or `patch` (current → target) |
+| `steps[].risk` | string | `low`, `medium` or `high` |
+| `steps[].reason` | string | One-line advice for humans; the wording may change, so don't parse it |
+| `excluded` | array | Only present when `--exclude` or the config left packages out: `{ name, pattern }` |
+
+- **Order:** steps follow the declaration order in `package.json` (`dependencies`, then `devDependencies`). Packages not declared in that `package.json` come last.
+- **`--mode minor` / `--mode patch`** drop steps whose `upgradeType` is above the mode. The document keeps the same shape, possibly with `steps: []`.
+- **Nothing outdated:** the document is `{ "steps": [], "message": "No outdated packages" }`, plus `excluded` if packages were left out. It has no `packageManager` or `mode`. Read `steps`, which is always there, and treat the other keys as optional.
+- **Failure:** exit code `1`, an `Error: ...` message on stderr, and **nothing on stdout**, so `jq` sees no input. Unlike `scan --json` and `debt --json`, plan does not print an `{ "error": … }` document. Check the exit code first.
+- **Network:** risk checks look up each package's weekly downloads, bounded by the [timeouts below](#network-timeouts-and-retries). If that lookup fails, the step's risk is computed without it (an unknown count never raises the risk), and the plan still succeeds.
+
+These rules are pinned by `src/commands/json-schema-contract.test.ts`.
+
+## Network timeouts and retries
+
+Every registry and API request has a timeout, so a dead proxy or a black-holed network can't hang a scan in CI.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `UPSHIFT_HTTP_TIMEOUT_MS` | `10000` | Timeout for each request |
+| `UPSHIFT_HTTP_RETRIES` | `2` | Retries for registry lookups (npm, Yarn 2+ registry, PyPI, crates.io, RubyGems). `0` turns retries off; the maximum is `5` |
+
+- **Retried:** `429 Too Many Requests` and `502`/`503`/`504`, plus connection errors (reset, refused, DNS). `Retry-After` is honoured, but no single wait exceeds 5 seconds. The backoff is exponential otherwise.
+- **Not retried:** timeouts (one slow registry costs one timeout, not three), other `4xx`/`5xx` statuses, and `POST`s such as uploads, notifications and webhooks.
+- **Worst case per lookup** with the defaults is 3 × 10s plus 2 × 5s of waiting. In CI, `UPSHIFT_HTTP_TIMEOUT_MS=5000` keeps scans of large projects snappy.
+- **Approval webhooks** (`approval.mode: "webhook"`) get 60 seconds to answer, since a person may be deciding. No answer counts as **not approved**.
+- When a registry still fails after the retries, the package is reported as unavailable (for example `Note: skipped 1 package …` for Yarn 2+), and the rest of the scan goes on. If every lookup fails, the command fails instead of reporting "up to date".
+
 ## What it does today
 
 - **Upgrade** a dependency and **run tests**; **roll back** on failure (package.json + lockfile)
