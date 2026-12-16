@@ -140,6 +140,31 @@ describe("Rust / Cargo", () => {
     ]);
   });
 
+  it("uses cargo metadata resolved versions instead of Cargo.toml version specs", async () => {
+    respond = (cmd, args) => {
+      if (cmd !== "cargo") return new Error("spawn ENOENT");
+      if (args[0] === "outdated") return { stdout: "error: no such subcommand: `outdated`" };
+      if (args[0] === "metadata")
+        return {
+          stdout: JSON.stringify({
+            packages: [{ name: "serde", version: "1.0.100" }],
+          }),
+        };
+      return new Error("unexpected cargo subcommand");
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ crate: { newest_version: "1.0.200" } }), { status: 200 }))
+    );
+    const dir = project({
+      "Cargo.toml": '[package]\nname = "x"\n\n[dependencies]\nserde = "^1.0.0"\n',
+    });
+    const out = await eco.getCargoOutdated(dir);
+    expect(out).toHaveLength(1);
+    // current must be the lockfile-resolved version, not the regex-stripped spec "1.0.0"
+    expect(out[0].current).toBe("1.0.100");
+  });
+
   it("offline crates.io returns []", async () => {
     vi.stubGlobal(
       "fetch",
