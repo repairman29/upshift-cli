@@ -397,6 +397,32 @@ export async function getGoOutdated(cwd: string): Promise<OutdatedEntry[]> {
 // Rust / Cargo scanning
 // ---------------------------------------------------------------------------
 
+/** Parse Cargo.lock and return a map of package name → resolved version. */
+function parseCargoLock(content: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const block of content.split(/(?=\[\[package\]\])/)) {
+    const nameMatch = block.match(/name\s*=\s*"([^"]+)"/);
+    const versionMatch = block.match(/version\s*=\s*"([^"]+)"/);
+    if (nameMatch && versionMatch && !map.has(nameMatch[1])) {
+      map.set(nameMatch[1], versionMatch[1]);
+    }
+  }
+  return map;
+}
+
+/**
+ * Run `cargo metadata --format-version 1 --no-deps` to get the workspace root,
+ * then read Cargo.lock to resolve actual installed dependency versions.
+ */
+async function getCargoMetadataVersions(cwd: string): Promise<Map<string, string>> {
+  const result = await runCommand("cargo", ["metadata", "--format-version", "1", "--no-deps"], cwd, [0]);
+  const data = JSON.parse(result.stdout) as { workspace_root?: string };
+  const workspaceRoot = data.workspace_root ?? cwd;
+  const lockPath = path.join(workspaceRoot, "Cargo.lock");
+  if (!existsSync(lockPath)) return new Map();
+  return parseCargoLock(readFileSync(lockPath, "utf-8"));
+}
+
 /** Parse Cargo.toml and extract dependency names + version strings. */
 function parseCargoToml(content: string): Array<{ name: string; version: string }> {
   const deps: Array<{ name: string; version: string }> = [];
@@ -478,7 +504,7 @@ export async function getCargoOutdated(cwd: string): Promise<OutdatedEntry[]> {
     // cargo outdated not installed or failed — fall through to crates.io API
   }
 
-  // Fallback: parse Cargo.toml + crates.io API
+  // Fallback: resolve installed versions via cargo metadata + Cargo.lock, then query crates.io
   const cargoTomlPath = path.join(cwd, "Cargo.toml");
   if (!existsSync(cargoTomlPath)) return [];
 
@@ -486,18 +512,27 @@ export async function getCargoOutdated(cwd: string): Promise<OutdatedEntry[]> {
   const deps = parseCargoToml(content);
   if (deps.length === 0) return [];
 
+  // Use cargo metadata to get the actual resolved versions from Cargo.lock rather than
+  // the declared requirement strings in Cargo.toml (e.g. "^1.0.0" resolves to "1.0.199").
+  let resolvedVersions = new Map<string, string>();
+  try {
+    resolvedVersions = await getCargoMetadataVersions(cwd);
+  } catch {
+    // cargo not available or no lockfile — fall back to Cargo.toml declared versions
+  }
+
   const results: OutdatedEntry[] = [];
   const BATCH = 8; // crates.io rate limit: 1 req/sec per IP for anonymous; use small batches
   for (let i = 0; i < deps.length; i += BATCH) {
     const batch = deps.slice(i, i + BATCH);
     const settled = await Promise.allSettled(
       batch.map(async ({ name, version }) => {
+        const current = resolvedVersions.get(name) ?? version;
         const latest = await queryCratesIo(name);
         if (!latest) return null;
-        if (version === latest) return null;
-        // Simple semver comparison: if latest > current, flag it
-        if (semverGt(latest, version)) {
-          return { name, current: version, wanted: latest, latest } satisfies OutdatedEntry;
+        if (current === latest) return null;
+        if (semverGt(latest, current)) {
+          return { name, current, wanted: latest, latest } satisfies OutdatedEntry;
         }
         return null;
       })
