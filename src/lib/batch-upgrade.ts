@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import ora from "ora";
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "fs";
 import path from "path";
 import semver from "semver";
 import {
@@ -20,6 +20,8 @@ import { formatExcluded, partitionExcluded, resolveExcludePatterns, type Exclude
 import { detectEcosystem } from "./ecosystem.js";
 import { getPythonOutdated, getRubyOutdated, getGoOutdated } from "./ecosystem.js";
 import { runCommand } from "./exec.js";
+import { describePeerConflict, toPeerConflictError } from "./peer-deps.js";
+import { findLockfilePeerConflicts, formatPeerConflict, type NpmLockfile } from "./rollback-peers.js";
 import { runPythonUpgrade, createBackupPython, tryRollbackPython, getTestCommandPython } from "./upgrade-python.js";
 import { runRubyUpgrade, createBackupRuby, tryRollbackRuby, getTestCommandRuby } from "./upgrade-ruby.js";
 import { runGoUpgrade, createBackupGo, tryRollbackGo, getTestCommandGo } from "./upgrade-go.js";
@@ -49,7 +51,14 @@ export type BatchReportEntry = {
 };
 
 export type BatchFailure = BatchReportEntry & {
-  stage: "install" | "test";
+  /**
+   * install: the package manager refused the upgrade (non-peer reason).
+   * peer: the upgrade breaks a peer-dependency range (refused with ERESOLVE, or accepted with a
+   *       lockfile whose locked versions violate a peer range); it was reverted.
+   * test: the test command failed with the upgrade applied; it was reverted.
+   * skipped: --isolate stopped before trying it because restoring an earlier failure failed.
+   */
+  stage: "install" | "peer" | "test" | "skipped";
   reason: string;
 };
 
@@ -216,8 +225,18 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
 }
 
 /**
- * Upgrade one package at a time: install, run tests, and on failure restore package.json and
- * the lockfile to the state before THAT package, so one breaking upgrade never blocks the rest.
+ * Upgrade one package at a time: install, check peer ranges, run tests, and on failure restore
+ * package.json and the lockfile(s) to the exact bytes before THAT package (deleting any lockfile
+ * the install created) and reinstall, so one breaking upgrade never blocks or poisons the rest.
+ *
+ * Peer-range conflicts (e.g. bumping `@stripe/stripe-js` past the range `@stripe/react-stripe-js`
+ * peer-depends on) are caught twice: an install the package manager refuses (npm ERESOLVE, pnpm
+ * ERR_PNPM_PEER_DEP_ISSUES) is recorded as stage "peer", and an install that *succeeds* but leaves
+ * an npm lockfile with a new peer violation (legacy-peer-deps / --force in .npmrc) is reverted
+ * before tests ever run, so the batch never ends with a lockfile `npm ci` would reject.
+ *
+ * If a restore itself fails the tree is in an unknown state, so the remaining packages are
+ * reported as "skipped" instead of being tested on top of it.
  */
 async function upgradeIsolated(
   options: BatchUpgradeOptions,
@@ -230,28 +249,46 @@ async function upgradeIsolated(
   const files = getBackupFileList(options.cwd, packageManager, lockRoot);
   let testsRan = false;
 
-  for (const pkg of candidates) {
-    const snapshot = files.map((file) => (existsSync(file) ? readFileSync(file) : null));
-    const restore = async () => {
-      files.forEach((file, i) => {
-        const bytes = snapshot[i];
-        if (bytes) writeFileSync(file, bytes);
-      });
-      try {
-        await reinstallDependencies(options.cwd, packageManager);
-      } catch {
-        process.stdout.write(chalk.red(`  Restoring ${pkg.name} failed; run \`upshift rollback\` to recover.\n`));
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const pkg = candidates[idx];
+    const snapshot = snapshotFiles(files);
+    const peersBefore = new Set(lockfilePeerConflicts(files).map(formatPeerConflict));
+    const revert = async (): Promise<boolean> => {
+      const ok = await restoreSnapshot(options.cwd, packageManager, files, snapshot);
+      if (!ok) {
+        process.stdout.write(
+          chalk.red(`  Restoring the tree after ${pkg.name} failed; run \`upshift rollback\` to recover.\n`)
+        );
+        for (const rest of candidates.slice(idx + 1)) {
+          report.failed.push({
+            ...toEntry(rest),
+            stage: "skipped",
+            reason: `not attempted: restoring the tree after ${pkg.name} failed`,
+          });
+        }
       }
+      return ok;
     };
 
     const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
     try {
       await installPackage(options.cwd, pkg.name, pkg.target, packageManager);
     } catch (error) {
-      const reason = failureReason(error);
-      pkgSpinner.fail(`${pkg.name} failed to install: ${reason}`);
-      report.failed.push({ ...toEntry(pkg), stage: "install", reason });
-      await restore();
+      const peer = toPeerConflictError(error, { packageManager, packageName: pkg.name, targetVersion: pkg.target });
+      const stage = peer ? "peer" : "install";
+      const reason = peer?.conflicts[0] ? describePeerConflict(peer.conflicts[0]) : failureReason(error);
+      pkgSpinner.fail(`${pkg.name} failed to ${peer ? "resolve peers" : "install"}: ${reason}`);
+      report.failed.push({ ...toEntry(pkg), stage, reason });
+      if (!(await revert())) break;
+      continue;
+    }
+
+    const newPeers = lockfilePeerConflicts(files).filter((c) => !peersBefore.has(formatPeerConflict(c)));
+    if (newPeers.length > 0) {
+      const reason = describePeerConflict(newPeers[0]) + (newPeers.length > 1 ? ` (+${newPeers.length - 1} more)` : "");
+      pkgSpinner.fail(`${pkg.name} ${pkg.current} → ${pkg.target}: peer range conflict, reverted`);
+      report.failed.push({ ...toEntry(pkg), stage: "peer", reason });
+      if (!(await revert())) break;
       continue;
     }
 
@@ -264,7 +301,7 @@ async function upgradeIsolated(
         const reason = failureReason(error);
         pkgSpinner.fail(`${pkg.name} ${pkg.current} → ${pkg.target}: tests failed, reverted`);
         report.failed.push({ ...toEntry(pkg), stage: "test", reason });
-        await restore();
+        if (!(await revert())) break;
         continue;
       }
     }
@@ -277,6 +314,49 @@ async function upgradeIsolated(
   else if (!hasTests) report.tests = "none";
   else if (!testsRan) report.tests = "not-run";
   else report.tests = report.failed.some((f) => f.stage === "test") ? "failed" : "passed";
+}
+
+/** Exact bytes of each file, or null for a file that does not exist (yet). */
+function snapshotFiles(files: string[]): (Buffer | null)[] {
+  return files.map((file) => (existsSync(file) ? readFileSync(file) : null));
+}
+
+/**
+ * Put every file back to its snapshot (deleting files the install created) and reinstall.
+ * Returns false when the reinstall failed, i.e. node_modules may not match the restored lockfile.
+ */
+export async function restoreSnapshot(
+  cwd: string,
+  packageManager: PackageManager,
+  files: string[],
+  snapshot: (Buffer | null)[]
+): Promise<boolean> {
+  files.forEach((file, i) => {
+    const bytes = snapshot[i];
+    if (bytes) writeFileSync(file, bytes);
+    else if (existsSync(file)) rmSync(file, { force: true });
+  });
+  try {
+    await reinstallDependencies(cwd, packageManager);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const NPM_LOCKFILE_NAMES = new Set(["package-lock.json", "npm-shrinkwrap.json"]);
+
+/** Peer-range violations in the npm lockfile(s) among `files` (none for yarn/pnpm/bun or unreadable files). */
+export function lockfilePeerConflicts(files: string[]) {
+  return files
+    .filter((f) => NPM_LOCKFILE_NAMES.has(path.basename(f)) && existsSync(f))
+    .flatMap((f) => {
+      try {
+        return findLockfilePeerConflicts(JSON.parse(readFileSync(f, "utf8")) as NpmLockfile);
+      } catch {
+        return [];
+      }
+    });
 }
 
 type EcosystemAdapter = {

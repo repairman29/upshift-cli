@@ -195,7 +195,14 @@ export function buildReportDescription(report: BatchReport, titleOverride?: stri
   if (report.failed.length > 0) {
     lines.push("### Held back", "");
     for (const f of report.failed) {
-      const why = f.stage === "test" ? "tests failed" : "install failed";
+      const why =
+        f.stage === "test"
+          ? "tests failed"
+          : f.stage === "peer"
+            ? "peer-dependency conflict"
+            : f.stage === "skipped"
+              ? "not attempted"
+              : "install failed";
       lines.push(`- \`${f.name}\` ${f.from} → ${f.to} (${f.type}): ${why} — ${oneLine(f.reason)}`);
     }
     lines.push(

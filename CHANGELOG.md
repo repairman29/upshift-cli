@@ -18,6 +18,9 @@ Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI c
 
 ### Fixes
 
+- **`upgrade --isolate` reverts peer-dependency conflicts cleanly.** An upgrade that breaks a peer range (e.g. `@stripe/stripe-js` past what `@stripe/react-stripe-js` accepts) is now reported with `stage: "peer"` and the conflicting range, both when npm refuses it (`ERESOLVE`) and when it is accepted anyway (`legacy-peer-deps`/`--force`) and leaves a `package-lock.json` whose locked versions violate a peer range. The second case is reverted before tests run, so the batch never ends with a lockfile `npm ci` rejects. Conflicts that existed before the run don't block other upgrades.
+- **`upgrade --isolate` restores exactly.** A revert now deletes a lockfile the failed install created, instead of leaving it behind. If a revert's reinstall fails, the run stops and reports the remaining packages as `stage: "skipped"` instead of testing them on an unknown tree. `pr-description --from-report` explains both stages.
+- **The repo's weekly dogfood run uses `--isolate`.** `.github/workflows/upshift-weekly-upgrade.yml` no longer passes `--skip-tests`. It builds the CLI from the checkout, gates each upgrade on `npm run verify` (lint, unit tests, build; `testCommand` in `.upshiftrc.json`), runs `npm ci && npm run verify` on the result, and writes the PR body with `pr-description --from-report`.
 - **Flaky networks can no longer hang a scan.** Unbounded requests now time out:
   - PyPI and crates.io lookups (Python/Rust scans without pip or cargo-outdated)
   - the PyPI license lookup

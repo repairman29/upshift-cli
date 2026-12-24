@@ -4,7 +4,12 @@
 #   - Batch minor/patch upgrades once a week on Monday morning
 #   - Majors are excluded on purpose (scheduled as dedicated PRs)
 #   - Linter/compiler excludes live in .upshiftrc.json (honored natively by upshift-cli >= 0.5.9)
-#   - Gate: lint, unit tests, and build must pass before a PR opens
+#   - Each upgrade is gated on its own with `upshift upgrade --isolate`: install, peer-range check,
+#     then `npm run verify` (lint + unit tests + build, via testCommand in .upshiftrc.json). A
+#     failure (including a peer-dependency conflict) reverts only that package; the rest land.
+#   - The CLI is built from this checkout and installed globally from a tarball, so the run
+#     dogfoods the --isolate/rollback code on main and is unaffected by the deps it upgrades
+#   - The whole tree is re-verified (npm ci from the new lockfile + verify) before a PR opens
 #   - A human reviews and merges; this workflow never auto-merges
 
 name: Upshift Weekly Upgrades
@@ -38,8 +43,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Upshift CLI (published build)
-        run: npm install -g upshift-cli@latest
+      - name: Install Upshift CLI (built from this checkout)
+        run: |
+          npm run build
+          TARBALL=$(npm pack --silent --pack-destination /tmp)
+          npm install -g "/tmp/${TARBALL}"
+          upshift --version
 
       - name: Scan before upgrades
         id: before
@@ -53,10 +62,22 @@ jobs:
           echo "vulns=${VULNS}" >> "$GITHUB_OUTPUT"
           echo "Before: ${OUTDATED} outdated, ${VULNS} vulnerabilities"
 
-      - name: Batched minor/patch upgrades (upshift upgrade --all-minor)
+      - name: Isolated minor/patch upgrades (upshift upgrade --all-minor --isolate)
+        id: upgrade
         run: |
-          upshift upgrade --all-minor -y --skip-tests
-          npm install --package-lock-only --ignore-scripts
+          # Exit 1 only means some upgrades were held back (peer conflict / failed verify) and
+          # reverted; the ones that passed still land. Anything else is a real failure.
+          set +e
+          upshift upgrade --all-minor --isolate --yes --report /tmp/upshift-report.json
+          CODE=$?
+          set -e
+          if [ "$CODE" -ne 0 ] && [ "$CODE" -ne 1 ]; then exit "$CODE"; fi
+          test -f /tmp/upshift-report.json
+          echo "held_back=$(jq '.failed | length' /tmp/upshift-report.json)" >> "$GITHUB_OUTPUT"
+          jq -r '.failed[] | "held back: \(.name) \(.from) -> \(.to) [\(.stage)] \(.reason)"' /tmp/upshift-report.json
+          upshift pr-description --from-report /tmp/upshift-report.json \
+            --title "chore(deps): weekly isolated minor/patch upgrades (upshift)" \
+            --output /tmp/upshift-pr-body.md
 
       - name: Compute weekly branch metadata
         id: meta
@@ -74,9 +95,9 @@ jobs:
             git --no-pager diff -- package.json
           fi
 
-      - name: Gate — lint, unit tests, and build
+      - name: Gate — clean install from the new lockfile, then lint, unit tests, and build
         if: steps.diff.outputs.changed == 'true'
-        run: npm run lint && npm run test:unit && npm run build
+        run: npm ci && npm run verify
 
       - name: Scan after upgrades
         id: after
@@ -88,12 +109,30 @@ jobs:
           OUTDATED=$(jq '.outdated | length' /tmp/upshift-scan-after.json 2>/dev/null || echo 0)
           echo "outdated=${OUTDATED}" >> "$GITHUB_OUTPUT"
 
+      - name: Append run metadata to PR body
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          cat >> /tmp/upshift-pr-body.md <<EOF
+
+          ---
+          Self-dogfooding \`upshift upgrade --all-minor --isolate\` (CLI built from \`${GITHUB_SHA}\`).
+
+          - Outdated packages before: ${{ steps.before.outputs.outdated }} — after: ${{ steps.after.outputs.outdated }}
+          - Held back (peer conflict or failed verify, reverted): ${{ steps.upgrade.outputs.held_back }}
+          - Vulnerabilities reported at scan time: ${{ steps.before.outputs.vulns }}
+          - Excluded via \`.upshiftrc.json\`: \`eslint\`, \`@typescript-eslint/*\`, \`typescript\`
+          - Per-package gate: \`npm run verify\` (lint + unit tests + build); final gate: \`npm ci && npm run verify\` passed.
+          - Full scan JSON (before/after) and upgrade report: workflow artifact \`upshift-scan-reports\`
+          EOF
+
       - name: Upload scan reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: upshift-scan-reports
-          path: /tmp/upshift-scan-*.json
+          path: |
+            /tmp/upshift-scan-*.json
+            /tmp/upshift-report.json
           retention-days: 7
           if-no-files-found: ignore
 
@@ -104,18 +143,10 @@ jobs:
         with:
           branch: ${{ steps.meta.outputs.branch }}
           delete-branch: true
-          commit-message: "chore(deps): weekly batched minor/patch upgrades (upshift)"
-          title: "chore(deps): weekly batched minor/patch upgrades (upshift)"
+          commit-message: "chore(deps): weekly isolated minor/patch upgrades (upshift)"
+          title: "chore(deps): weekly isolated minor/patch upgrades (upshift)"
           labels: dependencies
           add-paths: |
             package.json
             package-lock.json
-          body: |
-            Weekly batched **minor/patch** dependency upgrades from `upshift upgrade --all-minor`
-            (self-dogfooding `upshift-cli@latest`).
-
-            - Outdated packages before: ${{ steps.before.outputs.outdated }} — after: ${{ steps.after.outputs.outdated }}
-            - Vulnerabilities reported at scan time: ${{ steps.before.outputs.vulns }}
-            - Excluded via `.upshiftrc.json`: `eslint`, `@typescript-eslint/*`, `typescript`
-            - Gate: `npm run lint && npm run test:unit && npm run build` passed.
-            - Full scan JSON (before/after): workflow artifact `upshift-scan-reports`
+          body-path: /tmp/upshift-pr-body.md

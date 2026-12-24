@@ -31,6 +31,28 @@ describe("pr-description --from-report", () => {
     expect(md).toContain("`upshift upgrade --all-minor --report`");
   });
 
+  it("explains peer-conflict reverts and packages skipped after a failed restore", () => {
+    const md = buildReportDescription({
+      ...report,
+      failed: [
+        {
+          name: "@stripe/stripe-js",
+          from: "5.2.0",
+          to: "5.9.0",
+          type: "minor",
+          stage: "peer",
+          reason:
+            "@stripe/react-stripe-js@3.1.0 requires peer @stripe/stripe-js@~5.2.0 (found @stripe/stripe-js@5.9.0).",
+        },
+        { name: "d", from: "1.0.0", to: "1.0.1", type: "patch", stage: "skipped", reason: "not attempted" },
+      ],
+    });
+    expect(md).toContain(
+      "- `@stripe/stripe-js` 5.2.0 → 5.9.0 (minor): peer-dependency conflict — @stripe/react-stripe-js"
+    );
+    expect(md).toContain("- `d` 1.0.0 → 1.0.1 (patch): not attempted");
+  });
+
   it("handles an empty run and a title override", () => {
     const md = buildReportDescription({ ...report, upgraded: [], failed: [], tests: "none", mode: "all" });
     expect(md).toContain("## chore(deps): no dependency upgrades landed");
