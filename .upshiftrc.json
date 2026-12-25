@@ -1,3 +1,4 @@
 {
-  "exclude": ["eslint", "@typescript-eslint/*", "typescript"]
+  "exclude": ["eslint", "@typescript-eslint/*", "typescript"],
+  "testCommand": "npm run verify"
 }

@@ -20,7 +20,7 @@ Publishing is automatic. [`release.yml`](../.github/workflows/release.yml) publi
 
 - [ ] Every user-facing change since 0.5.9 is in the `## 0.6.0 (unreleased)` section of `CHANGELOG.md`.
 - [ ] README examples still match the CLI. `src/docs.test.ts` fails on unknown commands or flags in any `upshift …` example and on broken links.
-- [ ] The weekly dogfood run ([`upshift-weekly-upgrade.yml`](../.github/workflows/upshift-weekly-upgrade.yml), `workflow_dispatch`) on 0.5.9 behaves as expected. After the release it picks up 0.6.0 by itself (`upshift-cli@latest`).
+- [ ] The weekly dogfood run ([`upshift-weekly-upgrade.yml`](../.github/workflows/upshift-weekly-upgrade.yml), `workflow_dispatch`) behaves as expected. It builds the CLI from the checkout and runs `upshift upgrade --all-minor --isolate`, so it always exercises the code on `main`.
 
 ## 2. The release PR
 
