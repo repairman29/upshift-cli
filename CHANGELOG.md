@@ -12,12 +12,18 @@ Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI c
 - **pnpm and Yarn 2+ monorepos on cold clones.** Each workspace package reads its own importer or ranges from the root lockfile, including pnpm `catalog:` and `workspace:*`, without `node_modules`. (#63)
 - **Monorepo-wide exclusions.** A workspace package with no config file of its own uses the workspace root's `.upshiftrc.json` `exclude`/`ignore`. (#63)
 - **`debt --exclude`.** `debt` takes `--exclude <pattern>` (repeatable, comma-separated, globs) and honours `.upshiftrc.json` `exclude`/`ignore`, like `plan` and batch `upgrade` (`scan.exclude` stays scan-only). Totals, cost and breakdown count only the remaining packages. `--json` adds `excluded: [{name, pattern}]` when something was excluded, so the schema is otherwise unchanged.
+- **`suggest --exclude`.** `suggest` takes `--exclude <pattern>` and honours `.upshiftrc.json` `exclude`/`ignore`; it used to recommend packages the config excluded. `--json` adds `excluded` only when something was excluded.
 - **Bare scopes in exclude patterns.** `@types` and `@types/` now mean `@types/*`. Previously they matched nothing.
 - **Warning for negated exclude patterns.** `!eslint` is not supported. It matches nothing, and Upshift now says so instead of silently ignoring it.
 - **Weekly upgrade workflow.** The README has a GitHub Actions example (npm, pnpm, Yarn 2+, monorepos) built on `upgrade --all-minor --isolate --yes --report` and `pr-description --from-report`. The repo dogfoods it in `.github/workflows/upshift-weekly-upgrade.yml`. (#62)
 
 ### Fixes
 
+- **`suggest` considers every outdated package.** It looked only at the first 15 in scan order, so a safe patch further down was never suggested and `--limit 20` returned at most 15. Candidates are now ordered patch, minor, major before the risk-check cap (15, or `--limit` if higher).
+- **`suggest` on fresh clones.** With no installed version it uses the in-range `wanted` version, like `plan`, instead of calling every upgrade major.
+- **`suggest` no longer recommends downgrades.** A package installed from a newer dist-tag than the registry's `latest` (e.g. 9.0.0 with `latest` 8.5.1) was suggested as a low-risk "upgrade".
+- **`suggest` says "low risk" only when every row is low risk.**
+- **`plan --mode minor|patch` with nothing in range** now says so, instead of printing an empty plan. `--json` is unchanged.
 - **`upgrade --isolate` reverts peer-dependency conflicts cleanly.** An upgrade that breaks a peer range (e.g. `@stripe/stripe-js` past what `@stripe/react-stripe-js` accepts) is now reported with `stage: "peer"` and the conflicting range, both when npm refuses it (`ERESOLVE`) and when it is accepted anyway (`legacy-peer-deps`/`--force`) and leaves a `package-lock.json` whose locked versions violate a peer range. The second case is reverted before tests run, so the batch never ends with a lockfile `npm ci` rejects. Conflicts that existed before the run don't block other upgrades.
 - **`upgrade --isolate` restores exactly.** A revert now deletes a lockfile the failed install created, instead of leaving it behind. If a revert's reinstall fails, the run stops and reports the remaining packages as `stage: "skipped"` instead of testing them on an unknown tree. `pr-description --from-report` explains both stages.
 - **The repo's weekly dogfood run uses `--isolate`.** `.github/workflows/upshift-weekly-upgrade.yml` no longer passes `--skip-tests`. It builds the CLI from the checkout, gates each upgrade on `npm run verify` (lint, unit tests, build; `testCommand` in `.upshiftrc.json`), runs `npm ci && npm run verify` on the result, and writes the PR body with `pr-description --from-report`.
@@ -55,6 +61,7 @@ Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI c
 - Exit-code contract suite for batch `upgrade`, `scan`, `debt` and `plan`, run through the real commands.
 - `--json` schema contract suite for `scan`, `debt` and `plan`: exact keys and types for the normal, empty, excluded and failure documents.
 - Glob edge cases for `--exclude`.
+- Offline ranking eval for `suggest` (`tests/evals/suggest-ranking.json`): exact expected order per case, with known gaps recorded. It checks ranking policy on hand-written fixtures, not whether upgrades succeed in real projects.
 - Yarn 4.19 and pnpm 10.28 monorepo fixtures. (#63)
 - npm 10 workspace fixtures (real `package-lock.json` and `npm outdated` output). They cover cold and installed clones, no lockfile, `workspace:*`, a same-named registry package, an unreachable registry, `.npmrc` registries, and malformed `package.json` / `package-lock.json` / `pnpm-workspace.yaml`. They run through `scan`, `debt`, `plan` and `workspaces`.
 

@@ -140,6 +140,16 @@ export async function runPlan(options: PlanOptions): Promise<void> {
     return;
   }
 
+  if (numbered.length === 0) {
+    // Outdated packages exist, but --mode filtered out every one of them.
+    const kinds = mode === "patch" ? "patch" : "minor or patch";
+    process.stdout.write(
+      `No ${kinds} upgrades to plan. ${outdated.length} outdated package${outdated.length === 1 ? " needs" : "s need"} a larger bump; run \`upshift plan\` to see everything.\n`
+    );
+    if (excluded.length) process.stdout.write(chalk.gray(`${formatExcluded(excluded)}\n`));
+    return;
+  }
+
   process.stdout.write(chalk.bold("Upgrade plan (recommended order):\n\n"));
   for (const s of numbered) {
     const riskColor = s.risk === "low" ? chalk.green : s.risk === "medium" ? chalk.yellow : chalk.red;

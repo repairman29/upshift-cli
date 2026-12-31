@@ -1,0 +1,202 @@
+{
+  "description": "Offline ranking eval for `upshift suggest`. Hand-written fixtures: they measure ranking policy, not whether upgrades succeed in real projects. Risk defaults to low, limit to 5. `defect` cases fail on the pre-fix code. `knownGap` cases pin today's order next to the `ideal` one.",
+  "cases": [
+    {
+      "id": "risk-then-bump",
+      "why": "Baseline policy: low-risk patch, low-risk minor, medium minor, high last.",
+      "outdated": [
+        {"name": "d-high", "current": "1.0.0", "wanted": "1.0.0", "latest": "3.0.0"},
+        {"name": "c-medium-minor", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.1.0"},
+        {"name": "b-low-minor", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.1.0"},
+        {"name": "a-low-patch", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"}
+      ],
+      "risk": {"d-high": "high", "c-medium-minor": "medium"},
+      "expected": ["a-low-patch", "b-low-minor", "c-medium-minor", "d-high"]
+    },
+    {
+      "id": "name-tiebreak",
+      "why": "Equal scores sort by name, whatever the scan order.",
+      "outdated": [
+        {"name": "zeta", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "alpha", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "mid", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"}
+      ],
+      "expected": ["alpha", "mid", "zeta"]
+    },
+    {
+      "id": "late-safe-patch",
+      "defect": "D1",
+      "why": "A safe patch at scan position 16 must be the first suggestion.",
+      "outdated": [
+        {"name": "major-01", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-02", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-03", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-04", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-05", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-06", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-07", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-08", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-09", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-10", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-11", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-12", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-13", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-14", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-15", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "safe-patch", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"}
+      ],
+      "risk": {"major-01": "medium", "major-02": "medium", "major-03": "medium", "major-04": "medium", "major-05": "medium", "major-06": "medium", "major-07": "medium", "major-08": "medium", "major-09": "medium", "major-10": "medium", "major-11": "medium", "major-12": "medium", "major-13": "medium", "major-14": "medium", "major-15": "medium"},
+      "expected": ["safe-patch", "major-01", "major-02", "major-03", "major-04"]
+    },
+    {
+      "id": "late-safe-minor",
+      "defect": "D1",
+      "why": "Same for a minor at the end of a 21-package scan.",
+      "outdated": [
+        {"name": "major-01", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-02", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-03", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-04", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-05", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-06", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-07", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-08", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-09", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-10", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-11", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-12", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-13", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-14", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-15", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-16", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-17", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-18", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-19", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "major-20", "current": "1.0.0", "wanted": "1.0.0", "latest": "2.0.0"},
+        {"name": "safe-minor", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.1.0"}
+      ],
+      "risk": {"major-01": "medium", "major-02": "medium", "major-03": "medium", "major-04": "medium", "major-05": "medium", "major-06": "medium", "major-07": "medium", "major-08": "medium", "major-09": "medium", "major-10": "medium", "major-11": "medium", "major-12": "medium", "major-13": "medium", "major-14": "medium", "major-15": "medium", "major-16": "medium", "major-17": "medium", "major-18": "medium", "major-19": "medium", "major-20": "medium"},
+      "limit": 2,
+      "expected": ["safe-minor", "major-01"]
+    },
+    {
+      "id": "limit-20",
+      "defect": "D1",
+      "why": "--limit 20 returns 20 results when 22 are available.",
+      "outdated": [
+        {"name": "patch-01", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-02", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-03", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-04", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-05", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-06", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-07", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-08", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-09", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-10", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-11", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-12", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-13", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-14", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-15", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-16", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-17", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-18", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-19", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-20", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-21", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-22", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"}
+      ],
+      "limit": 20,
+      "expected": ["patch-01", "patch-02", "patch-03", "patch-04", "patch-05", "patch-06", "patch-07", "patch-08", "patch-09", "patch-10", "patch-11", "patch-12", "patch-13", "patch-14", "patch-15", "patch-16", "patch-17", "patch-18", "patch-19", "patch-20"]
+    },
+    {
+      "id": "empty-current",
+      "defect": "D2",
+      "why": "Fresh clone: no installed version, so `wanted` is the base and 1.0.0 -> 1.0.1 is a patch, ahead of a minor.",
+      "outdated": [
+        {"name": "a-minor", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.1.0"},
+        {"name": "b-fresh", "current": "", "wanted": "1.0.0", "latest": "1.0.1"}
+      ],
+      "expected": ["b-fresh", "a-minor"],
+      "expectedTypes": {"b-fresh": "patch"},
+      "expectedCurrent": {"b-fresh": "1.0.0"}
+    },
+    {
+      "id": "config-exclude",
+      "defect": "D3",
+      "why": "Packages excluded in .upshiftrc.json are never suggested.",
+      "outdated": [
+        {"name": "typescript", "current": "5.0.0", "wanted": "5.0.0", "latest": "5.0.1"},
+        {"name": "@types/node", "current": "20.0.0", "wanted": "20.0.0", "latest": "20.0.1"},
+        {"name": "chalk", "current": "5.0.0", "wanted": "5.0.0", "latest": "5.1.0"}
+      ],
+      "config": {"exclude": ["typescript"], "ignore": ["@types"]},
+      "expected": ["chalk"]
+    },
+    {
+      "id": "cli-and-config-exclude",
+      "defect": "D3",
+      "why": "--exclude adds to the config's patterns.",
+      "outdated": [
+        {"name": "typescript", "current": "5.0.0", "wanted": "5.0.0", "latest": "5.0.1"},
+        {"name": "eslint", "current": "9.0.0", "wanted": "9.0.0", "latest": "9.0.1"},
+        {"name": "chalk", "current": "5.0.0", "wanted": "5.0.0", "latest": "5.1.0"}
+      ],
+      "config": {"exclude": ["typescript"]},
+      "exclude": ["eslint*"],
+      "expected": ["chalk"]
+    },
+    {
+      "id": "no-downgrades",
+      "defect": "D6",
+      "why": "Installed from a newer dist-tag than `latest` (seen live: tsup 9.0.0 vs latest 8.5.1). Going back is not an upgrade.",
+      "outdated": [
+        {"name": "tsup", "current": "9.0.0", "wanted": "9.0.0", "latest": "8.5.1"},
+        {"name": "same-major", "current": "2.3.0", "wanted": "2.3.0", "latest": "2.2.9"},
+        {"name": "glob", "current": "15.0.17", "wanted": "15.0.17", "latest": "15.0.20"},
+        {"name": "from-beta", "current": "2.0.0-beta.1", "wanted": "2.0.0-beta.1", "latest": "2.0.0"}
+      ],
+      "expected": ["from-beta", "glob"]
+    },
+    {
+      "id": "gap-risky-patches-crowd-out-minor",
+      "why": "15 high-risk patches fill the assessment cap.",
+      "knownGap": "Candidates past the cap are not assessed, so a low-risk minor behind 15 patches is missed.",
+      "outdated": [
+        {"name": "patch-01", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-02", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-03", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-04", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-05", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-06", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-07", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-08", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-09", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-10", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-11", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-12", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-13", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-14", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "patch-15", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"},
+        {"name": "safe-minor", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.1.0"}
+      ],
+      "risk": {"patch-01": "high", "patch-02": "high", "patch-03": "high", "patch-04": "high", "patch-05": "high", "patch-06": "high", "patch-07": "high", "patch-08": "high", "patch-09": "high", "patch-10": "high", "patch-11": "high", "patch-12": "high", "patch-13": "high", "patch-14": "high", "patch-15": "high"},
+      "limit": 1,
+      "expected": ["patch-01"],
+      "ideal": ["safe-minor"]
+    },
+    {
+      "id": "gap-security-patch-ranks-last",
+      "why": "assessRisk marks a package with a known vulnerability as high risk.",
+      "knownGap": "High risk lowers the rank, so a patch for a vulnerable package comes after a routine minor.",
+      "outdated": [
+        {"name": "routine-minor", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.1.0"},
+        {"name": "vulnerable-patch", "current": "1.0.0", "wanted": "1.0.0", "latest": "1.0.1"}
+      ],
+      "risk": {"vulnerable-patch": "high"},
+      "expected": ["routine-minor", "vulnerable-patch"],
+      "ideal": ["vulnerable-patch", "routine-minor"]
+    }
+  ]
+}

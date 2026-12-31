@@ -7,6 +7,8 @@ import chalk from "chalk";
 import { fetchWithTimeout } from "./http.js";
 import { runScanForSuggest } from "./scan.js";
 import { assessRisk } from "./explain.js";
+import { formatExcluded, partitionExcluded, resolveExcludePatterns } from "./exclude.js";
+import { getUpgradeType } from "./version-bump-kind.js";
 import semver from "semver";
 
 interface ConfidenceData {
@@ -35,6 +37,8 @@ export type SuggestOptions = {
   cwd: string;
   json: boolean;
   limit?: number;
+  /** Package names / globs to leave out (from --exclude); the config's `exclude`/`ignore` are added. */
+  exclude?: string[];
 };
 
 export type Suggestion = {
@@ -46,6 +50,34 @@ export type Suggestion = {
   reason: string;
 };
 
+/** Risk is assessed (network + audit per package) for this many candidates, or `limit` if higher. */
+const MIN_ASSESSED = 15;
+
+const BUMP_ORDER = { patch: 0, minor: 1, major: 2 } as const;
+
+/**
+ * Order candidates before the assessment cap: patch, then minor, then major, keeping scan order
+ * within each. Otherwise a safe patch late in the scan is dropped without being looked at.
+ */
+export function preRankCandidates<T extends { upgradeType: Suggestion["upgradeType"] }>(candidates: T[]): T[] {
+  return [...candidates].sort((a, b) => BUMP_ORDER[a.upgradeType] - BUMP_ORDER[b.upgradeType]);
+}
+
+/** True when `latest` is older than `current`, e.g. installed from a `next` tag. Unknown versions are not. */
+function isDowngrade(current: string, latest: string): boolean {
+  const from = semver.coerce(current);
+  const to = semver.coerce(latest);
+  return Boolean(from && to && semver.lt(to, from));
+}
+
+/** Final order: prefer low risk + patch/minor, then by name. */
+export function rankSuggestions<T extends Pick<Suggestion, "name" | "risk" | "upgradeType">>(suggestions: T[]): T[] {
+  const score = (s: T) =>
+    (s.risk === "low" ? 3 : s.risk === "medium" ? 2 : 0) +
+    (s.upgradeType === "patch" ? 2 : s.upgradeType === "minor" ? 1 : 0);
+  return [...suggestions].sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
+}
+
 export async function runSuggest(options: SuggestOptions): Promise<void> {
   const limit = options.limit ?? 5;
 
@@ -56,29 +88,47 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
       `Could not scan dependencies in ${options.cwd}. Check that package.json is valid and run \`upshift scan\` for details.`
     );
   }
-  if (scanResult.outdated.length === 0) {
+  const { kept: outdated, excluded } = partitionExcluded(
+    scanResult.outdated,
+    resolveExcludePatterns(options.cwd, "suggest", options.exclude ?? [])
+  );
+  const excludedJson = excluded.length ? { excluded } : {};
+  if (outdated.length === 0) {
     if (options.json) {
-      process.stdout.write(JSON.stringify({ suggestions: [], message: "No outdated packages" }, null, 2) + "\n");
+      const message = excluded.length ? "All outdated packages are excluded" : "No outdated packages";
+      process.stdout.write(JSON.stringify({ suggestions: [], message, ...excludedJson }, null, 2) + "\n");
+    } else if (excluded.length) {
+      process.stdout.write("Nothing to suggest: every outdated dependency is excluded.\n");
+      process.stdout.write(chalk.gray(`${formatExcluded(excluded)}\n`));
     } else {
       process.stdout.write(chalk.green("No outdated dependencies. You're up to date.\n"));
     }
     return;
   }
 
-  const suggestions: Suggestion[] = [];
-  for (const entry of scanResult.outdated.slice(0, 15)) {
-    const risk = await assessRisk(options.cwd, entry.name, entry.current, entry.latest);
-    const currentClean = semver.coerce(entry.current)?.version;
-    const latestClean = semver.coerce(entry.latest)?.version;
-    const upgradeType =
-      !currentClean || !latestClean
-        ? "major"
-        : semver.major(latestClean) > semver.major(currentClean)
-          ? "major"
-          : semver.minor(latestClean) > semver.minor(currentClean)
-            ? "minor"
-            : "patch";
+  const upgrades = outdated
+    // Without node_modules `current` can be empty; fall back to the in-range `wanted`, like `plan`.
+    .map(({ name, current, wanted, latest }) => ({ name, current: current || wanted, latest }))
+    .filter((entry) => !isDowngrade(entry.current, entry.latest));
+  if (upgrades.length === 0) {
+    const message = "No newer versions to suggest";
+    if (options.json) {
+      process.stdout.write(JSON.stringify({ suggestions: [], message, ...excludedJson }, null, 2) + "\n");
+    } else {
+      process.stdout.write(`${message}: installed versions are ahead of the registry's \`latest\`.\n`);
+      if (excluded.length) process.stdout.write(chalk.gray(`${formatExcluded(excluded)}\n`));
+    }
+    return;
+  }
 
+  const candidates = preRankCandidates(
+    upgrades.map((entry) => ({ ...entry, upgradeType: getUpgradeType(entry.current, entry.latest) }))
+  ).slice(0, Math.max(MIN_ASSESSED, limit));
+
+  const assessed: Suggestion[] = [];
+  for (const entry of candidates) {
+    const { upgradeType } = entry;
+    const risk = await assessRisk(options.cwd, entry.name, entry.current, entry.latest);
     let reason = "";
     if (risk.level === "low" && (upgradeType === "patch" || upgradeType === "minor")) {
       reason = "Low risk, safe to upgrade";
@@ -90,7 +140,7 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
       reason = risk.reasons[0] ?? "Review before upgrading";
     }
 
-    suggestions.push({
+    assessed.push({
       name: entry.name,
       current: entry.current,
       latest: entry.latest,
@@ -100,31 +150,27 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
     });
   }
 
-  // Sort: prefer low risk + minor/patch, then by name
-  suggestions.sort((a, b) => {
-    const score = (s: Suggestion) =>
-      (s.risk === "low" ? 3 : s.risk === "medium" ? 2 : 0) +
-      (s.upgradeType === "patch" ? 2 : s.upgradeType === "minor" ? 1 : 0);
-    return score(b) - score(a) || a.name.localeCompare(b.name);
-  });
+  const top = rankSuggestions(assessed).slice(0, limit);
 
   if (options.json) {
-    const top = suggestions.slice(0, limit);
     process.stdout.write(
-      JSON.stringify({ packageManager: scanResult.packageManager, suggestions: top }, null, 2) + "\n"
+      JSON.stringify({ packageManager: scanResult.packageManager, suggestions: top, ...excludedJson }, null, 2) + "\n"
     );
     return;
   }
 
   // Enrich top suggestions with community confidence data (non-blocking, 3s timeout)
   const enriched = await Promise.all(
-    suggestions.slice(0, limit).map(async (s) => {
+    top.map(async (s) => {
       const conf = await fetchConfidence(s.name, s.current, s.latest);
       return { ...s, confidence: conf };
     })
   );
 
-  process.stdout.write(chalk.bold("Recommended upgrades (low risk, high value):\n\n"));
+  const heading = top.every((s) => s.risk === "low")
+    ? "Recommended upgrades (low risk, high value):"
+    : "Suggested upgrades (safest first; check the risk of each):";
+  process.stdout.write(chalk.bold(`${heading}\n\n`));
   for (const s of enriched) {
     const riskColor = s.risk === "low" ? chalk.green : s.risk === "medium" ? chalk.yellow : chalk.red;
     process.stdout.write(
@@ -139,6 +185,7 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
       );
     }
   }
+  if (excluded.length) process.stdout.write(chalk.gray(`\n${formatExcluded(excluded)}\n`));
   process.stdout.write(
     chalk.gray("\nRun `upshift explain <package> --ai` for details, or `upshift upgrade <package>` to apply.\n")
   );
