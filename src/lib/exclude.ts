@@ -1,5 +1,5 @@
 /**
- * Package exclusion for `upgrade` (batch modes), `plan`, `suggest`, `scan` and `debt`.
+ * Package exclusion for `upgrade` (batch modes), `plan`, `suggest`, `scan`, `debt` and `pr-description`.
  *
  * Patterns come from `--exclude <pattern>` (repeatable, comma-separated) and from the config file:
  * top-level `exclude` and `ignore` (aliases), plus `scan.exclude` for scan only. A pattern is an
@@ -12,7 +12,7 @@ import path from "path";
 import { CONFIG_FILES, loadConfig, matchPackagePattern, type UpshiftConfig } from "./config.js";
 import { findWorkspaceRoot } from "./monorepo.js";
 
-export type ExcludeScope = "upgrade" | "plan" | "suggest" | "scan" | "debt";
+export type ExcludeScope = "upgrade" | "plan" | "suggest" | "scan" | "debt" | "pr-description";
 
 export type ExcludedPackage = {
   name: string;

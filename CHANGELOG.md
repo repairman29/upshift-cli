@@ -19,6 +19,11 @@ Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI c
 
 ### Fixes
 
+- **Security: `pr-description --clipboard` no longer runs shell commands.** The description was passed through `echo "..." | xclip` (`pbcopy` on macOS), so the shell executed everything in backticks: `npm test`, `upshift audit` and the package names. The text now goes to the clipboard tool's stdin, without a shell. Affects 0.5.9; until you upgrade, use `--output <file>`.
+- **`pr-description` honours exclusions.** It listed packages that `.upshiftrc.json` `exclude`/`ignore` leaves out of `plan` and batch `upgrade`. It also takes `--exclude <pattern>`. Skipped packages are named on stderr.
+- **`pr-description` shows its vulnerability note.** It read fields the scan never returns, so the note never appeared. It now gives the audit's count before the update, without claiming that the update fixes them.
+- **Downgrades are not upgrades.** `plan`, `debt`, `pr-description` and `interactive` treated a package installed ahead of the registry's `latest` (e.g. vite 8.5.0-beta.0 with `latest` 8.4.6) as outdated; `plan` called the downgrade "Safe to upgrade". Health scores and badges no longer count one as a major version behind. `scan` still lists what the package manager reports.
+- **`suggest --help` no longer says "no telemetry".** Without `--json` it sends each suggested package's name and versions to upshiftai.dev to look up community confidence. Help now says so.
 - **`suggest` considers every outdated package.** It looked only at the first 15 in scan order, so a safe patch further down was never suggested and `--limit 20` returned at most 15. Candidates are now ordered patch, minor, major before the risk-check cap (15, or `--limit` if higher).
 - **`suggest` on fresh clones.** With no installed version it uses the in-range `wanted` version, like `plan`, instead of calling every upgrade major.
 - **`suggest` no longer recommends downgrades.** A package installed from a newer dist-tag than the registry's `latest` (e.g. 9.0.0 with `latest` 8.5.1) was suggested as a low-risk "upgrade".

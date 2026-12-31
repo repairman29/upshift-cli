@@ -33,6 +33,14 @@ describe("parseOutdatedJson", () => {
     ]);
   });
 
+  it("skips packages installed ahead of `latest`, which would be downgraded", () => {
+    const out = JSON.stringify({
+      vite: { current: "8.5.0-beta.0", wanted: "8.5.0-beta.0", latest: "8.4.6" },
+      ms: { current: "2.1.2", wanted: "2.1.3", latest: "2.1.3" },
+    });
+    expect(parseOutdatedJson(out).map((p) => p.name)).toEqual(["ms"]);
+  });
+
   it("handles declared-but-not-installed packages (no `current`) without crashing", () => {
     const [pkg] = parseOutdatedJson(JSON.stringify({ lodash: { wanted: "4.17.21", latest: "4.17.21" } }));
     expect(pkg).toEqual({

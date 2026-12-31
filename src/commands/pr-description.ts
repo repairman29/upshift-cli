@@ -1,8 +1,11 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { isMajorBump } from "../lib/version-bump-kind.js";
+import { isDowngrade, isMajorBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
-import { runScanData } from "../lib/scan.js";
+import { runScanData, type VulnerabilitySummary } from "../lib/scan.js";
+import { copyToClipboard } from "../lib/clipboard.js";
+import { collectExclude, formatExcluded, partitionExcluded, resolveExcludePatterns } from "../lib/exclude.js";
+import { summarizeVulnerabilityCounts } from "../lib/health-score.js";
 import type { BatchReport } from "../lib/batch-upgrade.js";
 
 export function prDescriptionCommand(): Command {
@@ -15,6 +18,12 @@ export function prDescriptionCommand(): Command {
     .option(
       "--from-report <file>",
       "Describe what an `upshift upgrade --report <file>` run actually changed (instead of pending upgrades)"
+    )
+    .option(
+      "--exclude <pattern>",
+      "Leave packages out of the description (name or glob like @types/*; repeatable or comma-separated). Adds to .upshiftrc.json exclude/ignore",
+      collectExclude,
+      []
     )
     .action(async (options) => {
       if (options.fromReport) {
@@ -42,28 +51,29 @@ export function prDescriptionCommand(): Command {
         const data = await runScanData(options.cwd);
         spinner.stop();
 
-        if (data.outdated.length === 0) {
+        // Same packages as `plan` and batch `upgrade`: no excluded ones, no downgrades.
+        const { kept, excluded } = partitionExcluded(
+          data.outdated,
+          resolveExcludePatterns(options.cwd, "pr-description", options.exclude ?? [])
+        );
+        const outdated = kept.filter((pkg) => !isDowngrade(pkg.current || pkg.wanted, pkg.latest));
+        // On stderr: stdout is the PR body.
+        if (excluded.length) console.error(chalk.gray(formatExcluded(excluded)));
+
+        if (outdated.length === 0) {
           console.log(chalk.gray("No outdated dependencies found."));
           return;
         }
 
-        const description = buildPRDescription(data.outdated, data.vulnerabilities, options.title);
+        const description = buildPRDescription(outdated, data.vulnerabilities, options.title);
 
         if (options.output) {
           const { writeFileSync } = await import("fs");
           writeFileSync(options.output, description, "utf8");
           console.log(chalk.green(`✔ PR description written to ${options.output}`));
         } else if (options.clipboard) {
-          const { exec } = await import("child_process");
-          const { promisify } = await import("util");
-          const execAsync = promisify(exec);
           try {
-            // macOS: pbcopy, Linux: xclip
-            const cmd =
-              process.platform === "darwin"
-                ? `echo ${JSON.stringify(description)} | pbcopy`
-                : `echo ${JSON.stringify(description)} | xclip -selection clipboard`;
-            await execAsync(cmd);
+            await copyToClipboard(description);
             console.log(chalk.green("✔ PR description copied to clipboard."));
           } catch {
             process.stdout.write(description + "\n");
@@ -80,13 +90,13 @@ export function prDescriptionCommand(): Command {
     });
 }
 
-function buildPRDescription(
+export function buildPRDescription(
   outdated: Array<{ name: string; current: string; latest: string; type?: string }>,
-  vulns: unknown,
+  vulns: VulnerabilitySummary | null,
   titleOverride?: string
 ): string {
-  const vulnCount = (vulns as any)?.totalCount ?? (vulns as any)?.vulnerabilityCount ?? 0;
-  const criticalCount = (vulns as any)?.criticalCount ?? 0;
+  // This read fields the scan never returns, so the vulnerability note never appeared.
+  const { vulnerabilityCount: vulnCount, criticalCount } = summarizeVulnerabilityCounts(vulns);
 
   // Separate major vs minor/patch
   const major: typeof outdated = [];
@@ -114,7 +124,7 @@ function buildPRDescription(
 
   if (vulnCount > 0) {
     lines.push(
-      `> ⚠️ This update addresses **${vulnCount} security vulnerability${vulnCount !== 1 ? "ies" : "y"}**${criticalCount > 0 ? ` (${criticalCount} critical)` : ""}.`
+      `> ⚠️ The dependency audit reports **${vulnCount} known vulnerabilit${vulnCount !== 1 ? "ies" : "y"}**${criticalCount > 0 ? ` (${criticalCount} critical)` : ""} before this update. Re-run \`upshift audit\` after it to see what remains.`
     );
     lines.push("");
   }

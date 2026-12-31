@@ -84,6 +84,28 @@ describe("plan/suggest when the scan fails", () => {
   });
 });
 
+describe("plan for packages installed ahead of `latest`", () => {
+  const ahead = { name: "vite", current: "8.5.0-beta.0", wanted: "8.5.0-beta.0", latest: "8.4.6" };
+  const behind = { name: "ms", current: "2.1.2", wanted: "2.1.3", latest: "2.1.3" };
+
+  async function planJson(outdated: (typeof ahead)[]) {
+    scanMock.mockResolvedValue({ packageManager: "npm", outdated, vulnerabilities: null });
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    await runPlan({ cwd: "/nowhere", json: true });
+    const doc = JSON.parse(String(out.mock.calls[0][0]));
+    out.mockRestore();
+    return doc;
+  }
+
+  it("never plans a downgrade", async () => {
+    expect((await planJson([ahead, behind])).steps.map((s: { name: string }) => s.name)).toEqual(["ms"]);
+  });
+
+  it("is an empty plan when nothing else is outdated", async () => {
+    expect(await planJson([ahead])).toEqual({ steps: [], message: "No outdated packages" });
+  });
+});
+
 describe("option validation", () => {
   it("parsePlanMode accepts known modes and rejects typos instead of widening to 'all'", () => {
     expect(parsePlanMode(undefined)).toBe("all");

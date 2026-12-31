@@ -1,6 +1,7 @@
 /**
  * Proactive upgrade suggestions: low risk, high value.
- * Opt-in, privacy-preserving; no telemetry by default.
+ * Human-readable output looks up community confidence (package name + versions) on upshiftai.dev;
+ * --json does not. See docs/PRIVACY_AND_TELEMETRY.md.
  */
 
 import chalk from "chalk";
@@ -8,8 +9,7 @@ import { fetchWithTimeout } from "./http.js";
 import { runScanForSuggest } from "./scan.js";
 import { assessRisk } from "./explain.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns } from "./exclude.js";
-import { getUpgradeType } from "./version-bump-kind.js";
-import semver from "semver";
+import { getUpgradeType, isDowngrade } from "./version-bump-kind.js";
 
 interface ConfidenceData {
   confidence: number | null;
@@ -61,13 +61,6 @@ const BUMP_ORDER = { patch: 0, minor: 1, major: 2 } as const;
  */
 export function preRankCandidates<T extends { upgradeType: Suggestion["upgradeType"] }>(candidates: T[]): T[] {
   return [...candidates].sort((a, b) => BUMP_ORDER[a.upgradeType] - BUMP_ORDER[b.upgradeType]);
-}
-
-/** True when `latest` is older than `current`, e.g. installed from a `next` tag. Unknown versions are not. */
-function isDowngrade(current: string, latest: string): boolean {
-  const from = semver.coerce(current);
-  const to = semver.coerce(latest);
-  return Boolean(from && to && semver.lt(to, from));
 }
 
 /** Final order: prefer low risk + patch/minor, then by name. */
