@@ -2,8 +2,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../lib/scan.js", () => ({ runScanForSuggest: vi.fn() }));
 vi.mock("../lib/explain.js", () => ({ assessRisk: vi.fn(async () => ({ level: "low", reasons: [] })) }));
+vi.mock("../lib/http.js", () => ({
+  fetchWithTimeout: vi.fn(async () => {
+    throw new Error("offline");
+  }),
+}));
 
 import { runScanForSuggest } from "../lib/scan.js";
+import { assessRisk } from "../lib/explain.js";
 import { runPlan } from "../lib/plan.js";
 import { runSuggest } from "../lib/suggest.js";
 import { parsePlanMode } from "./plan.js";
@@ -100,5 +106,106 @@ describe("option validation", () => {
     expect(scanMock).not.toHaveBeenCalled();
     err.mockRestore();
     process.exitCode = undefined;
+  });
+});
+
+describe("suggest output", () => {
+  const riskMock = vi.mocked(assessRisk);
+  const entry = (name: string, latest = "1.0.1") => ({ name, current: "1.0.0", wanted: "1.0.0", latest });
+
+  function mockScan(outdated: ReturnType<typeof entry>[]): void {
+    scanMock.mockResolvedValue({ packageManager: "npm", outdated, vulnerabilities: null });
+  }
+
+  /** Run a command, returning everything written to stdout. */
+  async function run(factory: typeof suggestCommand, ...args: string[]): Promise<string> {
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    try {
+      await factory().parseAsync(["node", "x", ...args]);
+      return out.mock.calls.map((c) => String(c[0])).join("");
+    } finally {
+      out.mockRestore();
+    }
+  }
+
+  function projectWith(config: Record<string, unknown>): string {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "upshift-suggest-"));
+    writeFileSync(path.join(dir, ".upshiftrc.json"), JSON.stringify(config));
+    return dir;
+  }
+
+  beforeEach(() => riskMock.mockClear());
+
+  it("applies config and --exclude patterns before assessing risk, and reports them", async () => {
+    mockScan([entry("typescript"), entry("eslint"), entry("chalk")]);
+    const cwd = projectWith({ exclude: ["typescript"] });
+    const json = JSON.parse(await run(suggestCommand, "--json", "--cwd", cwd, "--exclude", "eslint*"));
+    expect(json.suggestions.map((s: { name: string }) => s.name)).toEqual(["chalk"]);
+    expect(json.excluded).toEqual([
+      { name: "typescript", pattern: "typescript" },
+      { name: "eslint", pattern: "eslint*" },
+    ]);
+    expect(riskMock.mock.calls.map((c) => c[1])).toEqual(["chalk"]);
+    expect(await run(suggestCommand, "--cwd", cwd)).toContain("Skipped 1 excluded package: typescript");
+  });
+
+  it("exits 0 and lists what was skipped when everything is excluded", async () => {
+    mockScan([entry("eslint")]);
+    const text = await run(suggestCommand, "--cwd", "/nowhere", "--exclude", "eslint");
+    expect(text).toContain("every outdated dependency is excluded");
+    expect(text).toContain("Skipped 1 excluded package: eslint");
+    expect(text).not.toContain("up to date");
+    const json = JSON.parse(await run(suggestCommand, "--json", "--cwd", "/nowhere", "--exclude", "eslint"));
+    expect(json).toMatchObject({ suggestions: [], excluded: [{ name: "eslint", pattern: "eslint" }] });
+    expect(process.exitCode).toBeUndefined();
+    expect(riskMock).not.toHaveBeenCalled();
+  });
+
+  it("does not suggest downgrades when `latest` is older than the installed version", async () => {
+    mockScan([entry("tsup", "0.9.0")]);
+    const json = JSON.parse(await run(suggestCommand, "--json", "--cwd", "/nowhere"));
+    expect(json).toEqual({ suggestions: [], message: "No newer versions to suggest" });
+    expect(await run(suggestCommand, "--cwd", "/nowhere")).toContain("No newer versions to suggest");
+    expect(riskMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the JSON keys unchanged when nothing is excluded", async () => {
+    mockScan([entry("chalk")]);
+    const json = JSON.parse(await run(suggestCommand, "--json", "--cwd", "/nowhere"));
+    expect(Object.keys(json)).toEqual(["packageManager", "suggestions"]);
+    expect(Object.keys(json.suggestions[0])).toEqual(["name", "current", "latest", "upgradeType", "risk", "reason"]);
+  });
+
+  it("claims 'low risk' in the heading only when every displayed row is low risk", async () => {
+    mockScan([entry("chalk"), entry("zod", "3.0.0")]);
+    riskMock.mockImplementation(
+      async (_cwd, name) => ({ level: name === "zod" ? "high" : "low", reasons: [] }) as never
+    );
+    try {
+      expect(await run(suggestCommand, "--cwd", "/nowhere")).not.toMatch(/low risk, high value/);
+      // The high-risk row is cut off by --limit, so the claim holds for what is shown.
+      expect(await run(suggestCommand, "--cwd", "/nowhere", "--limit", "1")).toMatch(/low risk, high value/);
+    } finally {
+      riskMock.mockImplementation(async () => ({ level: "low", reasons: [] }) as never);
+    }
+  });
+
+  it("caps risk assessments at 15, or at --limit when higher", async () => {
+    mockScan(Array.from({ length: 30 }, (_, i) => entry(`p${i}`)));
+    await run(suggestCommand, "--json", "--cwd", "/nowhere");
+    expect(riskMock).toHaveBeenCalledTimes(15);
+    riskMock.mockClear();
+    const json = JSON.parse(await run(suggestCommand, "--json", "--cwd", "/nowhere", "--limit", "20"));
+    expect(json.suggestions).toHaveLength(20);
+    expect(riskMock).toHaveBeenCalledTimes(20);
+  });
+
+  it("`plan --mode patch` explains an empty plan, and leaves its JSON alone", async () => {
+    mockScan([entry("zod", "2.0.0")]);
+    const text = await run(planCommand, "--mode", "patch", "--cwd", "/nowhere");
+    expect(text).toContain("No patch upgrades to plan. 1 outdated package needs a larger bump");
+    expect(text).not.toMatch(/Upgrade plan|for each/);
+    const json = JSON.parse(await run(planCommand, "--mode", "patch", "--json", "--cwd", "/nowhere"));
+    expect(json).toEqual({ packageManager: "npm", mode: "patch", steps: [] });
   });
 });
