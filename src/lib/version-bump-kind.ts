@@ -25,5 +25,15 @@ export function classifyBump(current: string, target: string): "major" | "minor"
 
 /** True only when the target's major version is greater than the current one. */
 export function isMajorBump(current: string, target: string): boolean {
-  return classifyBump(current, target) === "major";
+  return classifyBump(current, target) === "major" && !isDowngrade(current, target);
+}
+
+/**
+ * True when `target` is older than `current`, e.g. `latest` for a package installed from a `beta`
+ * or `next` tag, which `npm outdated` still lists. False when either version can't be parsed.
+ */
+export function isDowngrade(current: string, target: string): boolean {
+  const from = semver.coerce(current);
+  const to = semver.coerce(target);
+  return Boolean(from && to && semver.lt(to, from));
 }

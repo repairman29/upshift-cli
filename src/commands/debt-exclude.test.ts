@@ -98,6 +98,17 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+describe("debt for packages installed ahead of `latest`", () => {
+  it("counts no debt for them", async () => {
+    project();
+    const vite = { current: "9.0.0", wanted: "9.0.0", latest: "8.4.6", type: "devDependencies" };
+    run.mockResolvedValue({ stdout: JSON.stringify({ vite, ms: OUTDATED.ms }), stderr: "", exitCode: 1 });
+    expect(await debt(["--json"])).toBe(0);
+    expect(names()).toEqual(["ms"]);
+    expect(json().breakdown).toEqual({ major: 0, minor: 0, patch: 1 });
+  });
+});
+
 describe("debt --exclude", () => {
   it("without exclusions counts everything and has no `excluded` key", async () => {
     project();

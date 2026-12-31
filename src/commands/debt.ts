@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { classifyBump } from "../lib/version-bump-kind.js";
+import { classifyBump, isDowngrade } from "../lib/version-bump-kind.js";
 import ora from "ora";
 import { runScanData } from "../lib/scan.js";
 import { formatCurrent, type CurrentSource } from "../lib/locked-versions.js";
@@ -73,10 +73,12 @@ Examples:
         spinner.stop();
 
         // Same exclusions as plan and batch upgrade: config exclude/ignore + --exclude (not scan.exclude).
-        const { kept: outdated, excluded } = partitionExcluded(
+        const { kept, excluded } = partitionExcluded(
           data.outdated,
           resolveExcludePatterns(options.cwd, "debt", options.exclude ?? [])
         );
+        // Installed ahead of the registry's `latest` (e.g. from a beta tag): nothing to upgrade to.
+        const outdated = kept.filter((pkg) => !isDowngrade(pkg.current || pkg.wanted, pkg.latest));
         // `excluded` only appears when something was excluded, so the schema is otherwise unchanged.
         const excludedJson = excluded.length ? { excluded } : {};
         const printExcluded = () => {

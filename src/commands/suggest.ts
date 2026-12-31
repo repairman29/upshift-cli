@@ -14,7 +14,7 @@ export function parseSuggestLimit(value: unknown): number {
 
 export function suggestCommand(): Command {
   return new Command("suggest")
-    .description("Proactive upgrade suggestions (low risk, high value). Opt-in, no telemetry.")
+    .description("Proactive upgrade suggestions (low risk, high value)")
     .option("--json", "Output as JSON", false)
     .option("--limit <n>", "Max suggestions to show", "5")
     .option("--cwd <path>", "Project directory", process.cwd())
@@ -28,6 +28,9 @@ export function suggestCommand(): Command {
       "after",
       `
 Patterns from --exclude add to .upshiftrc.json "exclude" / "ignore" (names or globs; "*" also matches "/").
+
+Network: looks up community confidence by sending each suggested package's name and versions to
+upshiftai.dev (or UPSHIFT_API_URL). --json skips that lookup. Details: docs/PRIVACY_AND_TELEMETRY.md.
 
 Examples:
   upshift suggest                                       # the 5 safest upgrades

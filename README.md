@@ -275,8 +275,8 @@ upshift debt --exclude typescript             # debt for what you actually plan 
 
 - **Patterns:** an exact package name, or a glob. `*` matches any run of characters, including `/`, so `@typescript-eslint/*`, `@types/*` and `*eslint*` all work. `*` also matches nothing, so `eslint*` covers `eslint` itself. `?` matches exactly one character. A bare scope (`@types` or `@types/`) means every package in it. Quote globs in the shell.
 - **Exact means exact:** `react` does not exclude `react-dom`; use `react*`. Matching is case-sensitive, like npm package names. Negation (`!eslint`) is not supported. Such a pattern matches nothing, and Upshift warns about it.
-- **`exclude` and `ignore` are aliases.** Both apply to `scan`, `plan`, `suggest`, `debt` and batch `upgrade`. `scan.exclude` applies to `scan` only. Patterns from the config file and from `--exclude` are combined.
-- **Reported, not hidden:** excluded packages are listed as `Skipped N excluded packages: ...` and appear under `excluded` in `--json` output (`scan`, `plan`, `suggest`, `debt`) and in `--report` files. When nothing is excluded, the JSON has no `excluded` key. `debt` totals, cost and breakdown count only the packages that are left.
+- **`exclude` and `ignore` are aliases.** Both apply to `scan`, `plan`, `suggest`, `debt`, `pr-description` and batch `upgrade`. `scan.exclude` applies to `scan` only. Patterns from the config file and from `--exclude` are combined.
+- **Reported, not hidden:** excluded packages are listed as `Skipped N excluded packages: ...` and appear under `excluded` in `--json` output (`scan`, `plan`, `suggest`, `debt`) and in `--report` files. `pr-description` lists them on stderr, so its stdout is only the PR body. When nothing is excluded, the JSON has no `excluded` key. `debt` totals, cost and breakdown count only the packages that are left.
 - **Batch only for `upgrade`:** `upshift upgrade <package> --exclude ...` is refused. Naming a package explicitly upgrades it even if the config excludes it, with a warning.
 - **Monorepos:** with `--cwd packages/web` (or when run inside a workspace package), a `.upshiftrc.json` at the workspace root applies, unless the package has its own config file, which then wins.
 
@@ -332,7 +332,7 @@ upshift debt --exclude typescript             # debt for what you actually plan 
 
 - **Order:** steps follow the declaration order in `package.json` (`dependencies`, then `devDependencies`). Packages not declared in that `package.json` come last.
 - **`--mode minor` / `--mode patch`** drop steps whose `upgradeType` is above the mode. The document keeps the same shape, possibly with `steps: []`.
-- **Nothing outdated:** the document is `{ "steps": [], "message": "No outdated packages" }`, plus `excluded` if packages were left out. It has no `packageManager` or `mode`. Read `steps`, which is always there, and treat the other keys as optional.
+- **Nothing outdated** (or the only packages listed are installed ahead of `latest`, e.g. from a `beta` tag)**:** the document is `{ "steps": [], "message": "No outdated packages" }`, plus `excluded` if packages were left out. It has no `packageManager` or `mode`. Read `steps`, which is always there, and treat the other keys as optional.
 - **Failure:** exit code `1`, an `Error: ...` message on stderr, and **nothing on stdout**, so `jq` sees no input. Unlike `scan --json` and `debt --json`, plan does not print an `{ "error": … }` document. Check the exit code first.
 - **Network:** risk checks look up each package's weekly downloads, bounded by the [timeouts below](#network-timeouts-and-retries). If that lookup fails, the step's risk is computed without it (an unknown count never raises the risk), and the plan still succeeds.
 

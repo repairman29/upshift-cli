@@ -6,7 +6,7 @@ import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
 import { runTests as runProjectTests } from "./package-manager.js";
-import { getUpgradeType } from "./version-bump-kind.js";
+import { getUpgradeType, isDowngrade } from "./version-bump-kind.js";
 
 export type InteractiveOptions = {
   cwd: string;
@@ -142,6 +142,7 @@ async function getOutdatedPackages(cwd: string): Promise<Omit<PackageInfo, "hasV
 /**
  * Parse `npm outdated --json` output. Tolerates:
  * - empty output (nothing outdated),
+ * - entries installed ahead of `latest` (skipped: "upgrading" them would downgrade),
  * - entries missing `current` (declared but not installed) or `latest`/`wanted`,
  * - npm's `{ "error": { ... } }` payload and non-JSON output (clear error instead of a raw SyntaxError).
  * Workspace/monorepo output where a value is an array of per-location entries uses the first entry.
@@ -172,6 +173,7 @@ export function parseOutdatedJson(stdout: string): Omit<PackageInfo, "hasVuln">[
     const latest = typeof info.latest === "string" ? info.latest : "";
     if (!latest) continue;
     const current = typeof info.current === "string" && info.current ? info.current : "MISSING";
+    if (isDowngrade(current, latest)) continue; // installed from a newer dist-tag than `latest`
     const wanted = typeof info.wanted === "string" && info.wanted ? info.wanted : latest;
     out.push({ name, current, wanted, latest, upgradeType: getUpgradeType(current, latest) });
   }

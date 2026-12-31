@@ -83,7 +83,7 @@ above do not affect them.
 | When                                                  | Destination                                          | What is sent                                                    |
 | ----------------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
 | `scan`, `explain`, `upgrade` and similar              | npm / PyPI / RubyGems / crates.io registries, GitHub | Package names (to look up versions, changelogs, releases)       |
-| `suggest`, `compare`                                  | `upshiftai.dev/api/confidence`                       | Package name and the two versions being compared                |
+| `suggest` (not with `--json`), `compare`              | `upshiftai.dev/api/confidence`                       | Package name and the two versions being compared                |
 | `doctor`                                              | `upshiftai.dev/api/health`                           | Nothing (reachability check)                                    |
 | `explain --ai`, `fix`, `audit --ai` (opt-in)          | Your AI provider (OpenAI, Anthropic, Gemini, local `OPENAI_BASE_URL` / `OLLAMA_HOST`, or optional Hosted AI) | Package name, versions, and public changelog / audit summary. No source code |
 | Optional Hosted AI credits, `subscribe`, `buy-credits` (when configured) | upshiftai.dev billing endpoints                      | Your API token, the command name, credit count                  |

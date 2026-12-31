@@ -4,7 +4,7 @@
 
 import chalk from "chalk";
 import { runScanForSuggest } from "./scan.js";
-import { getUpgradeType } from "./version-bump-kind.js";
+import { getUpgradeType, isDowngrade } from "./version-bump-kind.js";
 import { assessRisk } from "./explain.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns } from "./exclude.js";
 import { readFileSync, existsSync } from "fs";
@@ -56,10 +56,12 @@ export async function runPlan(options: PlanOptions): Promise<void> {
       `Could not scan dependencies in ${options.cwd}. Check that package.json is valid and run \`upshift scan\` for details.`
     );
   }
-  const { kept: outdated, excluded } = partitionExcluded(
+  const { kept, excluded } = partitionExcluded(
     data.outdated,
     resolveExcludePatterns(options.cwd, "plan", options.exclude ?? [])
   );
+  // A package installed from a newer dist-tag than `latest` is listed as outdated, but is not behind.
+  const outdated = kept.filter((entry) => !isDowngrade(entry.current || entry.wanted, entry.latest));
   const excludedJson = excluded.length ? { excluded } : {};
   if (outdated.length === 0) {
     if (options.json) {
