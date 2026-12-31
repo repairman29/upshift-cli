@@ -220,6 +220,11 @@ describe("public docs", () => {
     expect(broken).toEqual([]);
   });
 
+  // The release PR renames "## x.y.z (unreleased)" to a date, which would break these links.
+  it.each(DOC_FILES)("%s has no links to an unreleased CHANGELOG heading", (file) => {
+    expect(markdownLinks(read(file)).filter((link) => /#.*unreleased/i.test(link))).toEqual([]);
+  });
+
   it("README badges reference this package, this repo, and an existing workflow", () => {
     const readme = read("README.md");
     for (const m of readme.matchAll(/img\.shields\.io\/(?:npm\/v|node\/v|npm\/dm|npm\/l)\/([^/.?)]+(?:-[^/.?)]+)*)/g)) {

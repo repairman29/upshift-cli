@@ -17,19 +17,15 @@ describe("bench-startup script", () => {
     expect(existsSync(SCRIPT)).toBe(true);
   });
 
-  it(
-    "outputs JSON with a positive startup_ms when run",
-    () => {
-      const result = spawnSync(process.execPath, [SCRIPT], {
-        cwd: ROOT,
-        encoding: "utf-8",
-        timeout: 60_000,
-      });
-      expect(result.status, `stderr: ${result.stderr}`).toBe(0);
-      const json = JSON.parse(result.stdout.trim());
-      expect(typeof json.startup_ms).toBe("number");
-      expect(json.startup_ms).toBeGreaterThan(0);
-    },
-    60_000,
-  );
+  it("outputs JSON with a positive startup_ms when run", () => {
+    const result = spawnSync(process.execPath, [SCRIPT], {
+      cwd: ROOT,
+      encoding: "utf-8",
+      timeout: 60_000,
+    });
+    expect(result.status, `stderr: ${result.stderr}`).toBe(0);
+    const json = JSON.parse(result.stdout.trim());
+    expect(typeof json.startup_ms).toBe("number");
+    expect(json.startup_ms).toBeGreaterThan(0);
+  }, 60_000);
 });
