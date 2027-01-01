@@ -11,6 +11,7 @@ import { runPythonUpgrade } from "./upgrade-python.js";
 import { runRubyUpgrade } from "./upgrade-ruby.js";
 import { runGoUpgrade } from "./upgrade-go.js";
 import { emitAuditEvent } from "./audit-log.js";
+import { reportVerification } from "./verification.js";
 import { fetchWithTimeout } from "./http.js";
 import { createManifestBackup, latestBackupDir, restoreAfterReinstall, restoreBackupFiles } from "./backup.js";
 import { installInterruptRollback, type InterruptGuard } from "./interrupt-guard.js";
@@ -347,13 +348,7 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       testsPassed,
     }).catch(() => {});
 
-    if (testsPassed) {
-      process.stdout.write("Verification: passed\n");
-      spinner.succeed("Upgrade complete");
-    } else {
-      process.stdout.write(chalk.yellow(`Verification: unverified (${unverifiedReason})\n`));
-      spinner.warn(`Upgrade complete, but unverified: ${unverifiedReason}`);
-    }
+    reportVerification(spinner, testsPassed === true, unverifiedReason);
   } catch (error) {
     spinner.fail("Upgrade failed");
     if (backupDir && (await tryRollback(options.cwd, packageManager, backupDir))) {

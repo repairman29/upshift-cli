@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, copyFileSync, readdirSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig } from "./config.js";
+import { reportVerification } from "./verification.js";
 
 export type GoUpgradeOptions = {
   cwd: string;
@@ -113,10 +114,12 @@ export async function runGoUpgrade(options: GoUpgradeOptions): Promise<void> {
   }
 
   const testCmd = getTestCommandGo(options.cwd);
+  let testsPassed = false;
   if (!options.skipTests && testCmd?.length) {
     process.stdout.write(chalk.gray("Running tests...\n"));
     try {
       await runCommand(testCmd[0], testCmd.slice(1), options.cwd);
+      testsPassed = true;
       process.stdout.write(chalk.green("Tests passed.\n"));
     } catch {
       process.stdout.write(chalk.red("Tests failed. Rolling back.\n"));
@@ -130,8 +133,9 @@ export async function runGoUpgrade(options: GoUpgradeOptions): Promise<void> {
   const { emitAuditEvent } = await import("./audit-log.js");
   await emitAuditEvent("upgrade", "package", options.packageName, {
     ecosystem: "go",
-    outcome: "success",
+    outcome: testsPassed ? "success" : "unverified",
   });
 
-  spinner.succeed("Upgrade complete");
+  const reason = options.skipTests ? "tests skipped with --skip-tests" : "no test command configured";
+  reportVerification(spinner, testsPassed, reason);
 }

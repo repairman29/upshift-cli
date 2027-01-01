@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, copyFileSync, readdirSync } from "
 import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig } from "./config.js";
+import { reportVerification } from "./verification.js";
 import { hasPytestConfig, isPoetryProject } from "./python-manifest.js";
 import { isOnPath } from "./which.js";
 
@@ -170,10 +171,12 @@ export async function runPythonUpgrade(options: PythonUpgradeOptions): Promise<v
   }
 
   const testCmd = getTestCommandPython(options.cwd);
+  let testsPassed = false;
   if (!options.skipTests && testCmd && testCmd.length > 0) {
     process.stdout.write(chalk.gray("Running tests...\n"));
     try {
       await runCommand(testCmd[0], testCmd.slice(1), options.cwd);
+      testsPassed = true;
       process.stdout.write(chalk.green("Tests passed.\n"));
     } catch {
       process.stdout.write(chalk.red("Tests failed. Rolling back.\n"));
@@ -187,10 +190,11 @@ export async function runPythonUpgrade(options: PythonUpgradeOptions): Promise<v
   const { emitAuditEvent } = await import("./audit-log.js");
   await emitAuditEvent("upgrade", "package", options.packageName, {
     ecosystem: "python",
-    outcome: "success",
+    outcome: testsPassed ? "success" : "unverified",
   });
 
-  spinner.succeed("Upgrade complete");
+  const reason = options.skipTests ? "tests skipped with --skip-tests" : "no test command configured";
+  reportVerification(spinner, testsPassed, reason);
 }
 
 export { tryRollbackPython };

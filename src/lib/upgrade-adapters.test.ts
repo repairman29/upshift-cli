@@ -236,3 +236,40 @@ describe("Ruby adapter", () => {
     expect(readFileSync(path.join(dir, "Gemfile.lock"), "utf8")).toBe("rails (7.0.0)\n");
   });
 });
+
+describe("honest verification status", () => {
+  const adapters = {
+    python: {
+      run: py.runPythonUpgrade,
+      files: { "requirements.txt": "x==1.0.0\n" },
+    },
+    go: { run: go.runGoUpgrade, files: { "go.mod": "module app\n" } },
+    ruby: { run: rb.runRubyUpgrade, files: { Gemfile: 'gem "x"\n' } },
+  };
+  const config = JSON.stringify({ testCommand: ["check-app"] });
+  const auditLog = vi.fn();
+  beforeEach(async () => {
+    auditLog.mockReset();
+    vi.spyOn(await import("./audit-log.js"), "emitAuditEvent").mockImplementation(auditLog);
+  });
+
+  it.each(Object.entries(adapters))("%s: --skip-tests is unverified, a green run is passed", async (_eco, a) => {
+    const dir = project({ ...a.files, ".upshiftrc.json": config });
+    await a.run({ cwd: dir, packageName: "x", toVersion: "1.2.0", dryRun: false, skipTests: true });
+    expect(stdout).toContain("Verification: unverified (tests skipped with --skip-tests)");
+    expect(stdout).not.toContain("Verification: passed");
+    expect(auditLog.mock.lastCall?.[3]).toMatchObject({ outcome: "unverified" });
+
+    await a.run({ cwd: dir, packageName: "x", toVersion: "1.2.0", dryRun: false });
+    expect(calls).toContainEqual(["check-app"]);
+    expect(stdout).toContain("Verification: passed");
+    expect(auditLog.mock.lastCall?.[3]).toMatchObject({ outcome: "success" });
+  });
+
+  it("python: no test command is unverified", async () => {
+    const dir = project(adapters.python.files);
+    await py.runPythonUpgrade({ cwd: dir, packageName: "x", toVersion: "1.2.0", dryRun: false });
+    expect(stdout).toContain("Verification: unverified (no test command configured)");
+    expect(auditLog.mock.lastCall?.[3]).toMatchObject({ outcome: "unverified" });
+  });
+});
