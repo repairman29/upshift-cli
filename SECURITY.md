@@ -6,7 +6,7 @@ Upshift is pre-1.0. Security fixes go into the **latest published release** on n
 
 | Version                         | Supported                         |
 | ------------------------------- | --------------------------------- |
-| Latest `0.5.x` on npm (`0.5.7`) | Yes                               |
+| Latest release on npm           | Yes                               |
 | Anything older                  | No: upgrade to the latest release |
 
 Check what you have with `upshift --version`. Upgrade with `npm install -g upshift-cli@latest`, or run `npx upshift-cli@latest`.
@@ -57,12 +57,12 @@ Examples: command or shell injection, writes outside the project directory, unsa
 
 ## What data leaves your machine
 
-Upshift runs locally. **It sends no source code anywhere, and has no analytics or usage tracking.** It does send the network requests below. This list comes from the code in `src/` at the version above.
+Upshift runs locally. **It sends no source code anywhere.** Its only telemetry is the upgrade outcome signal, which you can turn off. It sends the network requests below. This list comes from the code in `src/` at the version above.
 
 **Always, as part of normal operation:**
 
 - **Package registries and metadata services.** Upshift requests package names and versions from public services: `registry.npmjs.org`, `api.npmjs.org`, `pypi.org`, `rubygems.org`, `crates.io`, `api.github.com` and `raw.githubusercontent.com` (for release notes and changelogs), and `bundlephobia.com` (`compare`). Your package manager (`npm`, `yarn`, `pnpm`, `pip`, `bundle`, `go`, `cargo`) makes its own registry requests when Upshift runs it. For Yarn 2+ projects, which have no `yarn outdated`, Upshift itself requests the public metadata of each declared dependency from the registry in `npmRegistryServer` in `.yarnrc.yml` (default `registry.npmjs.org`). For npm workspaces that are not installed yet, where `npm outdated` reports nothing, Upshift does the same against the registry configured by `npm_config_registry` or `registry=` in `.npmrc` (default `registry.npmjs.org`). It sends only the package name, with no token and no project data.
-- **Upgrade outcome signal (`upshift upgrade`).** After each npm-ecosystem upgrade, Upshift posts the **package name, the from and to versions, and the result** (success, failure or partial, and whether tests passed) to `https://upshiftai.dev/api/confidence/signal`. This feeds the community confidence scores. It sends no project names, file paths or code. If `UPSHIFT_API_TOKEN` is set, the token goes along as a bearer token. The request is not opt-in. To send it to a server you control instead, set `UPSHIFT_API_URL`.
+- **Upgrade outcome signal (`upshift upgrade`).** After each npm-ecosystem upgrade, Upshift posts the **package name, the from and to versions, and the result** (success, failure or partial, and whether tests passed) to `https://upshiftai.dev/api/confidence/signal`. This feeds the community confidence scores. It sends no project names, file paths or code. If `UPSHIFT_API_TOKEN` is set, the token goes along as a bearer token. It is on by default. To turn it off, set `DO_NOT_TRACK=1` or `UPSHIFT_NO_TELEMETRY=1`, or put `"telemetry": false` in `.upshiftrc.json` (see [Privacy and telemetry](docs/PRIVACY_AND_TELEMETRY.md)). To send it to a server you control instead, set `UPSHIFT_API_URL`.
 - **Confidence lookups (`upshift suggest`, `upshift compare`).** These send a **package name and two version numbers** to `https://upshiftai.dev/api/confidence` (or to `UPSHIFT_API_URL`).
 - **Reachability check (`upshift doctor`).** A plain `GET` to `https://upshiftai.dev/api/health` (or to `UPSHIFT_API_URL`). It carries no project data and no token.
 

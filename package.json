@@ -1,6 +1,6 @@
 {
   "name": "upshift-cli",
-  "version": "0.5.9",
+  "version": "0.6.0",
   "description": "AI-powered dependency upgrades with explanations and safe rollbacks.",
   "type": "module",
   "bin": {
@@ -39,7 +39,9 @@
     "lint:fix": "eslint src/ --fix",
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
-    "prepublishOnly": "npm run build"
+    "audit:tarball": "node scripts/audit-tarball.mjs",
+    "prepack": "npm run audit:tarball",
+    "prepublishOnly": "node scripts/publish-guard.mjs && npm run build"
   },
   "lint-staged": {
     "src/**/*.ts": [

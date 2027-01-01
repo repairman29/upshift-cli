@@ -2,7 +2,7 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2027-01-01)
 
 Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI checkouts, in pnpm and Yarn 2+ monorepos, and with linters and compilers excluded. A broken run never looks green.
 
