@@ -1,11 +1,12 @@
 /**
- * Multi-step upgrade plan: ordered list of upgrades (dependency order, compatibility).
+ * Multi-step upgrade plan: ordered list of upgrades (safest first: patch -> minor -> major,
+ * low -> medium -> high risk, breaking ties by package.json declaration order).
  */
 
 import chalk from "chalk";
 import { runScanForSuggest } from "./scan.js";
 import { getUpgradeType, isDowngrade } from "./version-bump-kind.js";
-import { assessRisk } from "./explain.js";
+import { assessRisk, type AuditMemo } from "./explain.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns } from "./exclude.js";
 import { readFileSync, existsSync } from "fs";
 import path from "path";
@@ -43,15 +44,17 @@ function getDeclaredOrder(cwd: string): string[] {
     return [];
   }
   if (!pkg || typeof pkg !== "object") return [];
-  const order = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
-  return order;
+  return [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
 }
+
+const BUMP_TIER_ORDER = { patch: 0, minor: 1, major: 2 } as const;
+const RISK_TIER_ORDER = { low: 0, medium: 1, high: 2 } as const;
 
 export async function runPlan(options: PlanOptions): Promise<void> {
   const mode = options.mode ?? "all";
   const data = await runScanForSuggest(options.cwd);
   if (!data) {
-    // A failed scan must not masquerade as "nothing outdated" (exit 0) — that hides real errors in CI.
+    // A failed scan must not masquerade as "nothing outdated" (exit 0) - that hides real errors in CI.
     throw new Error(
       `Could not scan dependencies in ${options.cwd}. Check that package.json is valid and run \`upshift scan\` for details.`
     );
@@ -76,8 +79,9 @@ export async function runPlan(options: PlanOptions): Promise<void> {
   }
 
   const declaredOrder = getDeclaredOrder(options.cwd);
-  const steps: PlanStep[] = [];
-  let order = 0;
+  const auditCache: AuditMemo = new Map();
+  const steps: Array<PlanStep & { declaredOrder: number }> = [];
+  let fallbackIndex = 0;
 
   for (const entry of outdated) {
     // Without node_modules `current` comes from the lockfile; fall back to the in-range `wanted`.
@@ -86,17 +90,18 @@ export async function runPlan(options: PlanOptions): Promise<void> {
     if (mode === "minor" && upgradeType === "major") continue;
     if (mode === "patch" && upgradeType !== "patch") continue;
 
-    const risk = await assessRisk(options.cwd, entry.name, from, entry.latest);
+    const risk = await assessRisk(options.cwd, entry.name, from, entry.latest, { auditCache });
     const reason =
       risk.level === "high"
-        ? "Major or high risk—upgrade first and run tests"
+        ? "Major or high risk - review breaking changes and run tests"
         : risk.level === "medium"
           ? "Review changelog before upgrading"
           : "Safe to upgrade";
 
     const declaredIndex = declaredOrder.indexOf(entry.name);
     steps.push({
-      order: declaredIndex >= 0 ? declaredIndex : 1000 + order,
+      order: 0,
+      declaredOrder: declaredIndex >= 0 ? declaredIndex : 1000 + fallbackIndex,
       name: entry.name,
       current: from,
       target: entry.latest,
@@ -104,19 +109,23 @@ export async function runPlan(options: PlanOptions): Promise<void> {
       risk: risk.level,
       reason,
     });
-    order++;
+    fallbackIndex++;
   }
 
-  // Sort: declared order first, then by risk (high first), then major before minor/patch
+  // Sort safest first: bump tier (patch -> minor -> major), then risk (low -> medium -> high),
+  // breaking ties by package.json declaration order.
   steps.sort((a, b) => {
-    if (a.order !== b.order) return a.order - b.order;
-    const riskOrder = { high: 0, medium: 1, low: 2 };
-    if (riskOrder[a.risk] !== riskOrder[b.risk]) return riskOrder[a.risk] - riskOrder[b.risk];
-    const typeOrder = { major: 0, minor: 1, patch: 2 };
-    return typeOrder[a.upgradeType] - typeOrder[b.upgradeType];
+    const byType = BUMP_TIER_ORDER[a.upgradeType] - BUMP_TIER_ORDER[b.upgradeType];
+    if (byType !== 0) return byType;
+    const byRisk = RISK_TIER_ORDER[a.risk] - RISK_TIER_ORDER[b.risk];
+    if (byRisk !== 0) return byRisk;
+    return a.declaredOrder - b.declaredOrder;
   });
 
-  const numbered = steps.map((s, i) => ({ ...s, order: i + 1 }));
+  const numbered: PlanStep[] = steps.map(({ declaredOrder: _declaredOrder, ...s }, i) => ({
+    ...s,
+    order: i + 1,
+  }));
 
   if (options.json) {
     process.stdout.write(
@@ -156,7 +165,7 @@ export async function runPlan(options: PlanOptions): Promise<void> {
   for (const s of numbered) {
     const riskColor = s.risk === "low" ? chalk.green : s.risk === "medium" ? chalk.yellow : chalk.red;
     process.stdout.write(
-      `  ${s.order}. ${chalk.cyan(s.name)} ${s.current} → ${s.target} ${riskColor(`(${s.risk}, ${s.upgradeType})`)} — ${s.reason}\n`
+      `  ${s.order}. ${chalk.cyan(s.name)} ${s.current} -> ${s.target} ${riskColor(`(${s.risk}, ${s.upgradeType})`)} - ${s.reason}\n`
     );
   }
   if (excluded.length) process.stdout.write(chalk.gray(`\n${formatExcluded(excluded)}\n`));

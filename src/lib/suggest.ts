@@ -1,14 +1,15 @@
 /**
  * Proactive upgrade suggestions: low risk, high value.
- * Human-readable output looks up community confidence (package name + versions) on upshiftai.dev;
- * --json does not. See docs/PRIVACY_AND_TELEMETRY.md.
+ * Telemetry and remote confidence lookups are off by default; confidence is only
+ * queried when UPSHIFT_API_URL is configured and telemetry is explicitly opted in.
  */
 
 import chalk from "chalk";
 import { fetchWithTimeout } from "./http.js";
 import { runScanForSuggest } from "./scan.js";
-import { assessRisk } from "./explain.js";
+import { assessRisk, type AuditMemo } from "./explain.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns } from "./exclude.js";
+import { isTelemetryEnabled } from "./telemetry.js";
 import { getUpgradeType, isDowngrade } from "./version-bump-kind.js";
 
 interface ConfidenceData {
@@ -17,14 +18,18 @@ interface ConfidenceData {
   totalSignals: number;
 }
 
-async function fetchConfidence(
+export async function fetchConfidence(
   packageName: string,
   fromVersion: string,
-  toVersion: string
+  toVersion: string,
+  cwd: string = process.cwd()
 ): Promise<ConfidenceData | null> {
-  const apiBase = process.env.UPSHIFT_API_URL || "https://upshiftai.dev";
+  const apiBase = process.env.UPSHIFT_API_URL?.trim();
+  if (!apiBase || !isTelemetryEnabled(process.env, cwd, packageName)) {
+    return null;
+  }
   try {
-    const url = `${apiBase}/api/confidence?package=${encodeURIComponent(packageName)}&from=${encodeURIComponent(fromVersion)}&to=${encodeURIComponent(toVersion)}`;
+    const url = `${apiBase.replace(/\/+$/, "")}/api/confidence?package=${encodeURIComponent(packageName)}&from=${encodeURIComponent(fromVersion)}&to=${encodeURIComponent(toVersion)}`;
     const res = await fetchWithTimeout(url, {}, 3000);
     if (!res.ok) return null;
     return (await res.json()) as ConfidenceData;
@@ -76,7 +81,7 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
 
   const scanResult = await runScanForSuggest(options.cwd);
   if (!scanResult) {
-    // A failed scan must not masquerade as "you're up to date" (exit 0) — that hides real errors in CI.
+    // A failed scan must not masquerade as "you're up to date" (exit 0) - that hides real errors in CI.
     throw new Error(
       `Could not scan dependencies in ${options.cwd}. Check that package.json is valid and run \`upshift scan\` for details.`
     );
@@ -118,17 +123,18 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
     upgrades.map((entry) => ({ ...entry, upgradeType: getUpgradeType(entry.current, entry.latest) }))
   ).slice(0, Math.max(MIN_ASSESSED, limit));
 
+  const auditCache: AuditMemo = new Map();
   const assessed: Suggestion[] = [];
   for (const entry of candidates) {
     const { upgradeType } = entry;
-    const risk = await assessRisk(options.cwd, entry.name, entry.current, entry.latest);
+    const risk = await assessRisk(options.cwd, entry.name, entry.current, entry.latest, { auditCache });
     let reason = "";
     if (risk.level === "low" && (upgradeType === "patch" || upgradeType === "minor")) {
       reason = "Low risk, safe to upgrade";
     } else if (risk.level === "medium" && upgradeType === "minor") {
-      reason = "Minor bump, moderate risk—review changelog";
+      reason = "Minor bump, moderate risk - review changelog";
     } else if (risk.level === "high") {
-      reason = risk.reasons[0] ?? "Higher risk—run `upshift explain " + entry.name + " --ai`";
+      reason = risk.reasons[0] ?? "Higher risk - run `upshift explain " + entry.name + " --ai`";
     } else {
       reason = risk.reasons[0] ?? "Review before upgrading";
     }
@@ -152,10 +158,10 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
     return;
   }
 
-  // Enrich top suggestions with community confidence data (non-blocking, 3s timeout)
+  // Enrich top suggestions with confidence data only when opted in + UPSHIFT_API_URL is set.
   const enriched = await Promise.all(
     top.map(async (s) => {
-      const conf = await fetchConfidence(s.name, s.current, s.latest);
+      const conf = await fetchConfidence(s.name, s.current, s.latest, options.cwd);
       return { ...s, confidence: conf };
     })
   );
@@ -167,10 +173,10 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
   for (const s of enriched) {
     const riskColor = s.risk === "low" ? chalk.green : s.risk === "medium" ? chalk.yellow : chalk.red;
     process.stdout.write(
-      `  ${chalk.cyan(s.name)} ${s.current} → ${s.latest} ${riskColor(`(${s.risk})`)} — ${s.reason}\n`
+      `  ${chalk.cyan(s.name)} ${s.current} -> ${s.latest} ${riskColor(`(${s.risk})`)} - ${s.reason}\n`
     );
     if (s.confidence?.confidence !== null && s.confidence?.confidence !== undefined) {
-      const gradeLabel = s.confidence.grade ? ` ← ${s.confidence.grade}` : "";
+      const gradeLabel = s.confidence.grade ? ` (${s.confidence.grade})` : "";
       process.stdout.write(
         chalk.gray(
           `  Community confidence: ${s.confidence.confidence}% (${s.confidence.totalSignals} upgrades)${gradeLabel}\n`

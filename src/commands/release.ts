@@ -47,7 +47,7 @@ export function parseCommitLine(line: string): Commit {
     const [, type, , scope, bang, message] = match;
     return { hash: shortHash, type: type.toLowerCase(), scope, message, breaking: !!bang };
   }
-  // Non-conventional commit — categorize as chore
+  // Non-conventional commit - categorize as chore
   return { hash: shortHash, type: "chore", message: subject, breaking: false };
 }
 
@@ -93,7 +93,7 @@ export function renderReleaseMarkdown(version: string, date: string, commits: Co
   const orderedTypes = [...TYPE_ORDER, ...[...grouped.keys()].filter((t) => !TYPE_ORDER.includes(t))];
   for (const type of orderedTypes) {
     const typeCommits = grouped.get(type);
-    // Skip empty groups — previously a type whose commits were all breaking still printed a bare
+    // Skip empty groups - previously a type whose commits were all breaking still printed a bare
     // "### Features" heading with no bullets under it.
     if (!typeCommits?.length) continue;
     if (type === "chore" && typeCommits.every((c) => c.message.includes("Co-Authored"))) continue;
@@ -151,7 +151,7 @@ export function releaseCommand(): Command {
               .toString()
               .trim();
           } catch {
-            // No previous tag — use first commit
+            // No previous tag - use first commit
             try {
               fromRef = execFileSync("git", ["rev-list", "--max-parents=0", "HEAD"], {
                 cwd,

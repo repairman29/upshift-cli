@@ -1,100 +1,48 @@
 # Privacy and telemetry
 
-Upshift runs on your machine. **Your source code is never sent anywhere by
-Upshift**: not to upshiftai.dev, not to an AI provider, not to anyone. Code
-changes made by `upshift fix` are found and applied locally.
+Upshift runs locally on your machine. **Telemetry is off by default (`false`).**
 
-This page lists everything the CLI sends over the network and how to turn off
-the one piece of anonymous telemetry it has.
+Without explicit opt-in configuration, Upshift makes zero telemetry requests and zero remote confidence queries. Your local source code is never sent to any cloud AI provider unless you explicitly pass `--send-code` on `upshift fix`.
 
-## Telemetry: the upgrade outcome signal
+## Telemetry policy (off by default)
 
-After `upshift upgrade <package>` finishes (npm/yarn/pnpm projects), the CLI
-sends one small request to `https://upshiftai.dev/api/confidence/signal`. It
-feeds the community "upgrade confidence" score that `upshift suggest` and
-`upshift compare` show.
+Upshift includes an optional upgrade-outcome signal (`POST /api/confidence/signal`) and confidence lookup (`GET /api/confidence`) designed for teams running their own internal confidence endpoint.
 
-**What is sent (all of it):**
+**Both are disabled by default.** A request is sent **only** when every one of these conditions holds:
 
-| Field         | Example     | Meaning                                      |
-| ------------- | ----------- | -------------------------------------------- |
-| `package`     | `"chalk"`   | Name of the package you upgraded             |
-| `fromVersion` | `"4.1.2"`   | Version before the upgrade                   |
-| `toVersion`   | `"5.3.0"`   | Version after the upgrade                    |
-| `outcome`     | `"success"` | `success`, `partial`, or `failure`           |
-| `testsPassed` | `true`      | Whether your test command passed (or `null`) |
+1. **Explicit opt-in:** You set `UPSHIFT_TELEMETRY=1` (or `"true"`) in the environment, OR `"telemetry": true` in `.upshiftrc.json` (or `.upshiftrc` / `upshift.config.json`).
+2. **Explicit server URL:** You set `UPSHIFT_API_URL` to a valid `http://` or `https://` endpoint you trust. There is no default telemetry server.
+3. **No opt-out flags:** Neither `DO_NOT_TRACK` nor `UPSHIFT_NO_TELEMETRY` is set, and `UPSHIFT_TELEMETRY` is not `0`/`false`/`no`/`off`.
+4. **Not running in CI:** `CI` is not set.
+5. **Not a private project:** The project's `package.json` does not have `"private": true`.
+6. **No private scoped packages:** For `@scope/*` packages, no custom npm or Yarn registry is configured in `npm_config_registry`, `.npmrc`, `.yarnrc.yml`, `package.json` `publishConfig.registry`, or `.upshiftrc.json` `registry.url`.
 
-**What is not sent:** source code, file names or paths, project or repository
-names, `package.json` contents, lockfiles, test output, environment variables,
-hostnames, user names, or any machine identifier. No ID is stored to link one
-run to another.
+### What is sent when opted in
 
-The upshiftai.dev server sees the connecting IP address, as any web server does.
-If `UPSHIFT_API_TOKEN` is set, the request includes it as a bearer token, which
-the server can link to your account.
+When all six conditions above are met, `upshift upgrade` posts a JSON payload bounded by a 1.5-second timeout:
 
-### How to opt out
+| Field | Example | Meaning |
+|---|---|---|
+| `package` | `"chalk"` | Name of the upgraded package |
+| `fromVersion` | `"4.1.2"` | Version before the upgrade |
+| `toVersion` | `"5.3.0"` | Version after the upgrade |
+| `outcome` | `"success"` | `success`, `partial`, or `failure` |
+| `testsPassed` | `true` | Whether your test command passed (`true`, `false`, or `null`) |
 
-Any one of these turns telemetry off. When it is off, **no request is made**:
+No file paths, repository names, source code, lockfiles, environment variables, or machine identifiers are included. Network errors and timeouts are swallowed so telemetry can never fail or slow a run.
 
-```bash
-export DO_NOT_TRACK=1            # the cross-tool convention (consoledonottrack.com)
-export UPSHIFT_NO_TELEMETRY=1    # Upshift-specific
-export UPSHIFT_TELEMETRY=0       # same effect, if you prefer a positive switch
-```
+## All network requests made by the CLI
 
-Or disable it for one project, including in CI, by adding this to
-`.upshiftrc.json` (or `.upshiftrc` / `upshift.config.json`) at the project root:
-
-```json
-{
-  "telemetry": false
-}
-```
-
-For GitHub Actions, set the variable on the job or workflow:
-
-```yaml
-env:
-  DO_NOT_TRACK: "1"
-```
-
-`DO_NOT_TRACK` and `UPSHIFT_NO_TELEMETRY` accept any value except an empty
-string, `0`, `false`, `no` or `off`. `UPSHIFT_TELEMETRY` turns telemetry off
-when it is `0`, `false`, `no` or `off`.
-
-Telemetry is not turned off automatically in CI. Use one of the switches above
-if you want it off there.
-
-### It can't slow down or break a run
-
-- The request times out after **1.5 seconds**.
-- Network errors, timeouts and server errors are ignored. They never change the
-  exit code or output of a command.
-- A test (`src/lib/telemetry.test.ts`) builds the upgrade code the same way the
-  published CLI is built and checks that **zero** requests are made when
-  `DO_NOT_TRACK=1` or `UPSHIFT_NO_TELEMETRY=1` is set.
-
-## Other network requests (not telemetry)
-
-These requests are part of a feature you are using. The telemetry opt-outs
-above do not affect them.
-
-| When                                                  | Destination                                          | What is sent                                                    |
-| ----------------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
-| `scan`, `explain`, `upgrade` and similar              | npm / PyPI / RubyGems / crates.io registries, GitHub | Package names (to look up versions, changelogs, releases)       |
-| `suggest` (not with `--json`), `compare`              | `upshiftai.dev/api/confidence`                       | Package name and the two versions being compared                |
-| `doctor`                                              | `upshiftai.dev/api/health`                           | Nothing (reachability check)                                    |
-| `explain --ai`, `fix`, `audit --ai` (opt-in)          | Your AI provider (OpenAI, Anthropic, Gemini, local `OPENAI_BASE_URL` / `OLLAMA_HOST`, or optional Hosted AI) | Package name, versions, and public changelog / audit summary. No source code |
-| Optional Hosted AI credits, `subscribe`, `buy-credits` (when configured) | upshiftai.dev billing endpoints                      | Your API token, the command name, credit count                  |
-| `scan --org`, `UPSHIFT_ORG`                           | upshiftai.dev credits endpoint                       | Org ID, command name, credit count                              |
-| Radar Pro upload (`UPSHIFT_RADAR_UPLOAD_URL`)         | The URL you set                                      | The dependency scan report                                      |
-| Audit log (`UPSHIFT_AUDIT_URL`)                       | The URL you set                                      | Event type, package name, versions, outcome                     |
-| Notifications (Slack / Discord / webhook)             | The URLs you set                                     | Upgrade summary (package names, versions, outcome)              |
-| Approval webhook (`approval` in config)               | The URL you set                                      | Package name, versions, and the local project directory path    |
-
-To use a self-hosted or staging Upshift API instead of upshiftai.dev, set
-`UPSHIFT_API_URL`.
+| When | Destination | What is sent |
+|---|---|---|
+| `scan`, `explain`, `upgrade`, `plan`, `suggest`, `debt`, `changelog`, `compare` | Public or project-configured package registries (`registry.npmjs.org`, `api.npmjs.org`, `pypi.org`, `rubygems.org`, `crates.io`), GitHub Releases/raw `CHANGELOG.md`, and `bundlephobia.com` (`compare` only) | Package names and version tags |
+| `explain --ai`, `fix`, `audit --ai` (cloud BYOK: OpenAI, Anthropic, Gemini, custom `OPENAI_BASE_URL`) | Your configured AI provider endpoint | Package name, `from`/`to` versions, redacted public release notes or audit advisories, plus redacted compiler/test errors when `--error-file` or `--verify` is passed. **Zero local source code unless `--send-code` is explicitly passed on `upshift fix`.** |
+| `explain --ai`, `fix`, `audit --ai` (local AI: `OLLAMA_HOST` or localhost `OPENAI_BASE_URL`) | Your local server on `localhost` / `127.0.0.1` | Same as above; `upshift fix` also includes redacted `+/- 3` line import and call-site snippets on your local machine |
+| `scan --report <file> --upload` | `UPSHIFT_RADAR_UPLOAD_URL` (when explicitly configured) | The JSON scan report |
+| Audit event webhook | `UPSHIFT_AUDIT_URL` (when explicitly configured) | Event type, package name, versions, outcome |
+| `notify` (`--slack`, `--discord`, `--webhook`) | Your configured webhook URLs | Summary of outdated and vulnerable packages |
+| Approval webhook (`approval.mode: "webhook"`) | `approval.webhookUrl` in `.upshiftrc.json` | Proposed package upgrade metadata |
+| Opt-in telemetry / confidence (`upgrade`, `suggest`, `compare`) | `UPSHIFT_API_URL` (only when explicitly set alongside `UPSHIFT_TELEMETRY=1` or `"telemetry": true`) | Package name, `from`/`to` versions, and upgrade test outcome |
 
 ## Questions
 

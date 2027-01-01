@@ -262,11 +262,32 @@ describe("public docs", () => {
     expect(problems).toEqual([]);
   });
 
-  it("README lists every CLI command", () => {
+  it("README lists every visible CLI command and excludes hidden tombstone commands", () => {
     const readme = read("README.md");
-    const missing = createProgram()
-      .commands.map((c) => c.name())
+    const commands = createProgram().commands;
+    const visible = commands.filter((c) => !(c as unknown as { _hidden?: boolean })._hidden);
+    const hidden = commands.filter((c) => Boolean((c as unknown as { _hidden?: boolean })._hidden));
+
+    const missing = visible
+      .map((c) => c.name())
       .filter((name) => !new RegExp("`upshift " + name.replace(/-/g, "\\-") + "(?=[\\s`])").test(readme));
     expect(missing).toEqual([]);
+
+    const leakedHidden = hidden
+      .map((c) => c.name())
+      .filter((name) => new RegExp("`upshift " + name.replace(/-/g, "\\-") + "(?=[\\s`])").test(readme));
+    expect(leakedHidden).toEqual([]);
+  });
+
+  it("contains zero dead legacy SaaS domain links in docs, package metadata, action.yml, or CLI source", () => {
+    const legacyDomain = new RegExp(`upshiftai` + String.raw`\.dev`, "i");
+    const targets = [
+      ...DOC_FILES,
+      "package.json",
+      "action.yml",
+      ...globSync("src/**/*.ts", { cwd: ROOT, ignore: ["**/*.test.ts"] }),
+    ];
+    const deadHits = targets.filter((f) => legacyDomain.test(read(f)));
+    expect(deadHits).toEqual([]);
   });
 });

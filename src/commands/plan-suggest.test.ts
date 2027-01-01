@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../lib/scan.js", () => ({ runScanForSuggest: vi.fn() }));
-vi.mock("../lib/explain.js", () => ({ assessRisk: vi.fn(async () => ({ level: "low", reasons: [] })) }));
+vi.mock("../lib/explain.js", () => ({
+  assessRisk: vi.fn(async () => ({ level: "low", reasons: [] })),
+  createAuditMemo: vi.fn(() => new Map()),
+}));
 vi.mock("../lib/http.js", () => ({
   fetchWithTimeout: vi.fn(async () => {
     throw new Error("offline");
@@ -229,5 +232,46 @@ describe("suggest output", () => {
     expect(text).not.toMatch(/Upgrade plan|for each/);
     const json = JSON.parse(await run(planCommand, "--mode", "patch", "--json", "--cwd", "/nowhere"));
     expect(json).toEqual({ packageManager: "npm", mode: "patch", steps: [] });
+  });
+
+  it("plan sorts safest first (patch -> minor -> major, low -> medium -> high, tie-breaking by declaredOrder)", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "upshift-plan-sort-"));
+    writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({
+        name: "app",
+        dependencies: {
+          "major-first-in-pkg": "1.0.0",
+          "minor-risky": "1.0.0",
+          "minor-safe-b": "1.0.0",
+          "patch-safe": "1.0.0",
+          "minor-safe-a": "1.0.0",
+        },
+      })
+    );
+    mockScan([
+      { name: "major-first-in-pkg", current: "1.0.0", wanted: "1.0.0", latest: "2.0.0" },
+      { name: "minor-risky", current: "1.0.0", wanted: "1.1.0", latest: "1.1.0" },
+      { name: "minor-safe-b", current: "1.0.0", wanted: "1.1.0", latest: "1.1.0" },
+      { name: "patch-safe", current: "1.0.0", wanted: "1.0.1", latest: "1.0.1" },
+      { name: "minor-safe-a", current: "1.0.0", wanted: "1.1.0", latest: "1.1.0" },
+    ]);
+    riskMock.mockImplementation(async (_cwd, name) => {
+      if (name === "major-first-in-pkg") return { level: "high", reasons: [] } as never;
+      if (name === "minor-risky") return { level: "medium", reasons: [] } as never;
+      return { level: "low", reasons: [] } as never;
+    });
+    try {
+      const json = JSON.parse(await run(planCommand, "--json", "--cwd", dir));
+      expect(json.steps.map((s: { name: string }) => s.name)).toEqual([
+        "patch-safe",
+        "minor-safe-b", // declared before minor-safe-a in package.json
+        "minor-safe-a",
+        "minor-risky",
+        "major-first-in-pkg",
+      ]);
+    } finally {
+      riskMock.mockImplementation(async () => ({ level: "low", reasons: [] }) as never);
+    }
   });
 });

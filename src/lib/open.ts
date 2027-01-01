@@ -24,13 +24,26 @@ export function assertSafeBrowserUrl(url: string): string {
   return parsed.toString();
 }
 
+export function buildOpenCommand(
+  safeUrl: string,
+  platform: NodeJS.Platform = process.platform
+): { command: string; args: string[] } {
+  if (platform === "darwin") {
+    return { command: "open", args: [safeUrl] };
+  }
+  if (platform === "win32") {
+    return { command: "rundll32.exe", args: ["url.dll,FileProtocolHandler", safeUrl] };
+  }
+  return { command: "xdg-open", args: [safeUrl] };
+}
+
 export async function openUrl(url: string): Promise<void> {
   const safeUrl = assertSafeBrowserUrl(url);
-  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
+  const { command, args } = buildOpenCommand(safeUrl);
 
   await new Promise<void>((resolve, reject) => {
     // No shell: the URL is passed as a single argv entry.
-    const child = spawn(command, [safeUrl], { stdio: "ignore", shell: false });
+    const child = spawn(command, args, { stdio: "ignore", shell: false });
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) {

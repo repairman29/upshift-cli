@@ -60,7 +60,14 @@ export const SELF_TEST_CASES = {
 
 function exec(command, args, { cwd, env }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const isWinNpm = process.platform === "win32" && command === "npm";
+    const child = isWinNpm
+      ? spawn(
+          env.ComSpec || process.env.ComSpec || "cmd.exe",
+          ["/d", "/s", "/c", `"npm ${args.map((a) => `"${a}"`).join(" ")}"`],
+          { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsVerbatimArguments: true }
+        )
+      : spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", (d) => (output += d));
     child.stderr.on("data", (d) => (output += d));
@@ -192,13 +199,26 @@ async function runCase(c, { cli, registry, work, fault }) {
   const served = registry.addCase(c.id, c.packages);
 
   // An allowlist, so nothing from the caller's npm config, tokens or Upshift settings leaks in.
+  const guardPath = path.join(LAB, "guard.cjs").replace(/\\/g, "/");
   const env = {
     PATH: process.env.PATH,
     HOME: home,
     TMPDIR: process.env.TMPDIR ?? tmpdir(),
+    ...(process.platform === "win32"
+      ? {
+          SystemRoot: process.env.SystemRoot,
+          ComSpec: process.env.ComSpec,
+          PATHEXT: process.env.PATHEXT,
+          USERPROFILE: home,
+          APPDATA: path.join(home, "AppData", "Roaming"),
+          LOCALAPPDATA: path.join(home, "AppData", "Local"),
+          TEMP: process.env.TEMP ?? tmpdir(),
+          TMP: process.env.TMP ?? tmpdir(),
+        }
+      : {}),
     CI: "1",
     NO_COLOR: "1",
-    NODE_OPTIONS: `--require ${JSON.stringify(path.join(LAB, "guard.cjs"))}`,
+    NODE_OPTIONS: `--require ${JSON.stringify(guardPath)}`,
     REPLAY_LAB_LOG: logFile,
     npm_config_registry: served.url,
     npm_config_cache: path.join(dir, "npm-cache"),

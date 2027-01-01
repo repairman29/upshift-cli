@@ -49,7 +49,7 @@ export function resolveBundledMigrationsDir(moduleDir: string): string | null {
  * A project `migrations/` folder holding unrelated files (e.g. DB migrations) must not hide the
  * bundled templates; non-template JSON is skipped when loading.
  */
-function getMigrationsDirs(): string[] {
+function getMigrationsDirs(cwd: string = process.cwd()): string[] {
   const dirs: string[] = [];
   try {
     const bundled = resolveBundledMigrationsDir(path.dirname(fileURLToPath(import.meta.url)));
@@ -57,7 +57,7 @@ function getMigrationsDirs(): string[] {
   } catch {
     // ignore
   }
-  const fromCwd = path.resolve(process.cwd(), MIGRATIONS_DIR);
+  const fromCwd = path.resolve(cwd, MIGRATIONS_DIR);
   if (existsSync(fromCwd) && !dirs.includes(fromCwd)) dirs.push(fromCwd);
   return dirs;
 }
@@ -79,10 +79,10 @@ export function loadTemplateFromFile(filePath: string, cwd?: string): MigrationT
 }
 
 /** List available migration templates (by package name or all). */
-export function listTemplates(packageName?: string): MigrationTemplate[] {
+export function listTemplates(packageName?: string, cwd: string = process.cwd()): MigrationTemplate[] {
   const byId = new Map<string, MigrationTemplate>();
 
-  for (const dir of getMigrationsDirs()) {
+  for (const dir of getMigrationsDirs(cwd)) {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -112,9 +112,10 @@ export function listTemplates(packageName?: string): MigrationTemplate[] {
 export function findTemplate(
   packageName: string,
   templateIdOrFrom?: string,
-  toVersion?: string
+  toVersion?: string,
+  cwd: string = process.cwd()
 ): MigrationTemplate | null {
-  const all = listTemplates(packageName);
+  const all = listTemplates(packageName, cwd);
   if (all.length === 0) return null;
 
   if (templateIdOrFrom && toVersion) {
@@ -135,13 +136,26 @@ export function findTemplate(
   return all[0] ?? null;
 }
 
-/** Apply a single find/replace step to file contents — replaces ALL occurrences. */
+/** Apply a single find/replace step to file contents (or only `<script>` blocks for `.vue` files). */
 function applyStepToContent(
   content: string,
-  step: MigrationStep
+  step: MigrationStep,
+  isVue = false
 ): { content: string; changed: boolean; count: number } {
   if (!step.find || step.replace === undefined) return { content, changed: false, count: 0 };
   if (!content.includes(step.find)) return { content, changed: false, count: 0 };
+
+  if (isVue) {
+    let totalCount = 0;
+    const newContent = content.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi, (_full, open, body, close) => {
+      if (!String(body).includes(step.find!)) return `${open}${body}${close}`;
+      const parts = String(body).split(step.find!);
+      totalCount += parts.length - 1;
+      return `${open}${parts.join(step.replace!)}${close}`;
+    });
+    return { content: newContent, changed: newContent !== content, count: totalCount };
+  }
+
   // Replace all occurrences (split/join is safe for literal strings)
   const parts = content.split(step.find);
   const count = parts.length - 1;
@@ -149,12 +163,12 @@ function applyStepToContent(
   return { content: newContent, changed: newContent !== content, count };
 }
 
-/** Collect JS/TS/JSX/TSX files under dir. */
+/** Collect JS/TS/JSX/TSX/Vue files under dir. */
 function collectSourceFiles(dir: string, baseDir: string): string[] {
   const results: string[] = [];
   if (!existsSync(dir)) return results;
   const entries = readdirSync(dir, { withFileTypes: true });
-  const ext = [".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"];
+  const ext = [".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".vue"];
   for (const e of entries) {
     const full = path.join(dir, e.name);
     // Never follow symlinks: a linked file or directory may point outside the project.
@@ -239,7 +253,7 @@ export function applyTemplate(options: ApplyTemplateOptions): ApplyResult {
       const full = path.join(cwd, rel);
       try {
         const content = readFileSync(full, "utf8");
-        const { content: newContent, changed, count } = applyStepToContent(content, step);
+        const { content: newContent, changed, count } = applyStepToContent(content, step, rel.endsWith(".vue"));
         if (changed) {
           if (!dryRun) {
             writeFileSync(full, newContent, "utf8");

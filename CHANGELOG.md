@@ -4,76 +4,47 @@ All notable changes to `upshift-cli` are listed here. Versions follow [semver](h
 
 ## 0.6.0 (2027-01-01)
 
-Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI checkouts, in pnpm and Yarn 2+ monorepos, and with linters and compilers excluded. A broken run never looks green.
+Upshift 0.6.0 ships as a 100% free Apache-2.0 open-source CLI (BYOK and local AI only, telemetry off by default) and makes unattended upgrades safe to schedule across cold CI clones, pnpm and Yarn 2+ monorepos, and Windows, macOS, and Linux.
+
+### Breaking / Product Simplification
+
+- **Pure Apache-2.0 open-source (BYOK and local AI only).** Removed `pricing.json`, hosted SaaS credit metering, `scan --org` credit calls, and every legacy hosted SaaS URL default across the CLI, GitHub Action, config templates, SBOMs, notifications, and docs. Legacy billing subcommands (`credits`, `buy-credits`, `subscribe`, `status`) remain registered as hidden backwards-compatible tombstones that print a one-line notice and exit `0`. Added a clean `upshift support` command (`--json` supported) and `package.json` `"funding"` metadata pointing to `https://github.com/repairman29/upshift-cli#support`.
+- **Telemetry is 100% off by default (`false`).** Removed the global esbuild `fetch` shim (`telemetry-fetch-shim.ts`) so source and bundled builds run identical code paths. Upgrade signals and `/api/confidence` lookups (`upgrade`, `suggest`, `compare`) make zero network calls unless the user explicitly sets **both** `UPSHIFT_TELEMETRY=1` (or `"telemetry": true` in `.upshiftrc.json`) **and** `UPSHIFT_API_URL`, and are suppressed automatically in `CI`, under `DO_NOT_TRACK` or `UPSHIFT_NO_TELEMETRY`, for `"private": true` projects, and for `@scope/*` packages when a custom registry is configured.
 
 ### Added
 
-- **Yarn 2+ (Berry) support.** Yarn 2+ has no `yarn outdated`. `scan`, `debt`, `plan`, `pr-description` and batch `upgrade` now find outdated packages by comparing declared ranges with the registry (`npmRegistryServer` from `.yarnrc.yml`, default registry.npmjs.org), with current versions from `yarn.lock`. Batch upgrades install with `yarn add` and keep pins and `yarn.lock` in step. This was verified with Yarn 4.19. Yarn 2+ vulnerability data is reported as unavailable instead of zero. (#63)
+- **Evidence-grounded, corruption-proof `upshift fix`.** Replaced two-pass disk rewrites with an in-memory virtual-buffer pipeline (AST transforms run first, followed by sequential regex/literal replacements on the already-transformed buffer, with `--dry-run` diffs generated directly from original vs final buffers). Prompts now include redacted release notes between `fromVersion` and `toVersion`. Added `--cwd <path>`, `--provider <name>`, `--model <id>`, `--send-code` (cloud BYOK sends zero local source code unless `--send-code` is passed; local models include redacted `+/- 3` line import/call-site snippets automatically), `--error-file <path>`, `--verify`, `--rollback-on-fail` (byte-exact source restoration on test failure), and `--force`.
+- **Explicit AI provider and model selection.** Added `UPSHIFT_AI_PROVIDER` (`openai | anthropic | gemini | ollama | custom`), `UPSHIFT_LOCAL_MODEL`, and `--provider` / `--model` flags on `explain`, `fix`, and `audit`. Updated the default OpenAI model to `gpt-4.1-mini`, and added `/v1/models` auto-discovery when `OPENAI_BASE_URL` points to a local server without `OPENAI_MODEL`.
+- **Local `upshift radar` by default.** `upshift radar` now computes and renders the local `0-100` (A-F) Dependency Health Score directly instead of opening a browser URL (`--score` remains supported for CI scripts).
+- **Supply-chain and dirty-worktree guards.** Added `--ignore-scripts` on `upshift upgrade`, automatic `.upshift/.gitignore` (`*`) creation inside `.upshift/` so backups never pollute git status, and dirty-file protection on `upshift rollback` and `upshift fix` (`--force` / `--yes` to override).
+- **`.vue` `<script>` migration and template labels.** `upshift migrate` now applies literal find/replace steps inside `<script>` blocks of `.vue` single-file components and labels templates as `[codemod]` vs `[guide]` in `upshift migrate --list`.
+- **Yarn 2+ (Berry) support.** Yarn 2+ has no `yarn outdated`. `scan`, `debt`, `plan`, `pr-description` and batch `upgrade` find outdated packages by comparing declared ranges with the registry (`npmRegistryServer` from `.yarnrc.yml`, default `registry.npmjs.org`), with current versions from `yarn.lock`. Batch upgrades install with `yarn add` and keep pins and `yarn.lock` in step. Verified with Yarn 4.19. Yarn 2+ vulnerability data is reported as unavailable instead of zero. (#63)
 - **pnpm and Yarn 2+ monorepos on cold clones.** Each workspace package reads its own importer or ranges from the root lockfile, including pnpm `catalog:` and `workspace:*`, without `node_modules`. (#63)
-- **Monorepo-wide exclusions.** A workspace package with no config file of its own uses the workspace root's `.upshiftrc.json` `exclude`/`ignore`. (#63)
-- **`debt --exclude`.** `debt` takes `--exclude <pattern>` (repeatable, comma-separated, globs) and honours `.upshiftrc.json` `exclude`/`ignore`, like `plan` and batch `upgrade` (`scan.exclude` stays scan-only). Totals, cost and breakdown count only the remaining packages. `--json` adds `excluded: [{name, pattern}]` when something was excluded, so the schema is otherwise unchanged.
-- **`suggest --exclude`.** `suggest` takes `--exclude <pattern>` and honours `.upshiftrc.json` `exclude`/`ignore`; it used to recommend packages the config excluded. `--json` adds `excluded` only when something was excluded.
-- **Bare scopes in exclude patterns.** `@types` and `@types/` now mean `@types/*`. Previously they matched nothing.
-- **Warning for negated exclude patterns.** `!eslint` is not supported. It matches nothing, and Upshift now says so instead of silently ignoring it.
-- **Weekly upgrade workflow.** The README has a GitHub Actions example (npm, pnpm, Yarn 2+, monorepos) built on `upgrade --all-minor --isolate --yes --report` and `pr-description --from-report`. The repo dogfoods it in `.github/workflows/upshift-weekly-upgrade.yml`. (#62)
+- **Monorepo-wide exclusions and workspace aggregation.** A workspace package with no config file of its own uses the workspace root's `.upshiftrc.json` `exclude`/`ignore`, and `upshift workspaces` aggregates outdated packages across all workspace directories with accurate `--cwd <workspace>` instructions. (#63)
+- **`debt --exclude` and `suggest --exclude`.** Both commands accept repeatable/comma-separated `--exclude <pattern>` globs and honour `.upshiftrc.json` `exclude`/`ignore`, adding `excluded` in `--json` output only when packages were skipped.
+- **Bare scopes and negated pattern warnings in `--exclude`.** `@types` and `@types/` match `@types/*`, and unsupported `!pkg` negation patterns print an explicit warning.
+- **Weekly upgrade workflow and Replay lab.** Added unattended weekly upgrade workflow examples, `.github/workflows/upshift-weekly-upgrade.yml`, `verification` status in batch reports, and the 50-case offline `npm run bench:replay` harness ([scorecard](tests/replay-lab/SCORECARD.md)). (#62)
 
-- **Replay lab.** `npm run bench:replay` (in the repo, not the npm package) replays 50 breaking upgrades offline and writes a JSON and Markdown [scorecard](tests/replay-lab/SCORECARD.md): files restored exactly, untested upgrades reported as `unverified`, and breaks fixed by a bundled template. The packages are stubs and it covers npm only.
-- **`verification` in the batch report.** `passed`, `failed`, `unverified`, or `null` when nothing was upgraded or tested.
+### Security
+
+- **Windows `.cmd` / `.bat` safe spawning (CVE-2024-27980 pattern).** `src/lib/exec.ts` resolves `.cmd`/`.bat` shims (`npm`, `npx`, `pnpm`, `yarn`, `poetry`, `bundle`) on `win32` through `ComSpec` (`cmd.exe /d /s /c`) with strict metacharacter escaping, `windowsVerbatimArguments: true`, and control-character (`\0`, `\r`, `\n`) rejection.
+- **GitHub Action script injection hardening.** `action.yml` passes all step outputs and inputs via `env:` (`process.env.*`) rather than `${{ ... }}` string interpolation inside `actions/github-script` or shell blocks.
+- **Clipboard and URL opener hardening.** `pr-description --clipboard` pipes via stdin (`shell: false`) across macOS (`pbcopy`), Linux Wayland (`wl-copy`) with X11 fallbacks (`xclip`, `xsel`), and Windows (`clip.exe`). `openUrl` uses `rundll32.exe url.dll,FileProtocolHandler` on Windows instead of `start`. Added `UPSHIFT_RADAR_TOKEN` to `SECRET_ENV_VARS` redaction.
 
 ### Fixes
 
-- **Untested upgrades are `unverified`.** With no test script, an empty one, npm's "no test specified" placeholder or `--skip-tests`, `upgrade` now ends with `Verification: unverified` and the reason. The audit log recorded these as `tests_failed` (Python, Ruby and Go: `success`). The placeholder used to run, fail and roll back every upgrade.
-- **Rollback restores files byte for byte.** The reinstall during a rollback could create a lockfile where there was none, or rewrite a version 1 lockfile. `upgrade`, `upgrade --isolate` and `rollback` now put the original files back after it and check them. If the reinstall fails or a file still differs, `upgrade` no longer says it rolled back. `npm-shrinkwrap.json` is backed up too.
-- **Security: `pr-description --clipboard` no longer runs shell commands.** The description was passed through `echo "..." | xclip` (`pbcopy` on macOS), so the shell executed everything in backticks: `npm test`, `upshift audit` and the package names. The text now goes to the clipboard tool's stdin, without a shell. Affects 0.5.9; until you upgrade, use `--output <file>`.
-- **`pr-description` honours exclusions.** It listed packages that `.upshiftrc.json` `exclude`/`ignore` leaves out of `plan` and batch `upgrade`. It also takes `--exclude <pattern>`. Skipped packages are named on stderr.
-- **`pr-description` shows its vulnerability note.** It read fields the scan never returns, so the note never appeared. It now gives the audit's count before the update, without claiming that the update fixes them.
-- **Downgrades are not upgrades.** `plan`, `debt`, `pr-description` and `interactive` treated a package installed ahead of the registry's `latest` (e.g. vite 8.5.0-beta.0 with `latest` 8.4.6) as outdated; `plan` called the downgrade "Safe to upgrade". Health scores and badges no longer count one as a major version behind. `scan` still lists what the package manager reports.
-- **`suggest --help` no longer says "no telemetry".** Without `--json` it sends each suggested package's name and versions to upshiftai.dev to look up community confidence. Help now says so.
-- **`suggest` considers every outdated package.** It looked only at the first 15 in scan order, so a safe patch further down was never suggested and `--limit 20` returned at most 15. Candidates are now ordered patch, minor, major before the risk-check cap (15, or `--limit` if higher).
-- **`suggest` on fresh clones.** With no installed version it uses the in-range `wanted` version, like `plan`, instead of calling every upgrade major.
-- **`suggest` no longer recommends downgrades.** A package installed from a newer dist-tag than the registry's `latest` (e.g. 9.0.0 with `latest` 8.5.1) was suggested as a low-risk "upgrade".
-- **`suggest` says "low risk" only when every row is low risk.**
-- **`plan --mode minor|patch` with nothing in range** now says so, instead of printing an empty plan. `--json` is unchanged.
-- **`upgrade --isolate` reverts peer-dependency conflicts cleanly.** An upgrade that breaks a peer range (e.g. `@stripe/stripe-js` past what `@stripe/react-stripe-js` accepts) is now reported with `stage: "peer"` and the conflicting range, both when npm refuses it (`ERESOLVE`) and when it is accepted anyway (`legacy-peer-deps`/`--force`) and leaves a `package-lock.json` whose locked versions violate a peer range. The second case is reverted before tests run, so the batch never ends with a lockfile `npm ci` rejects. Conflicts that existed before the run don't block other upgrades.
-- **`upgrade --isolate` restores exactly.** A revert now deletes a lockfile the failed install created, instead of leaving it behind. If a revert's reinstall fails, the run stops and reports the remaining packages as `stage: "skipped"` instead of testing them on an unknown tree. `pr-description --from-report` explains both stages.
-- **The repo's weekly dogfood run uses `--isolate`.** `.github/workflows/upshift-weekly-upgrade.yml` no longer passes `--skip-tests`. It builds the CLI from the checkout, gates each upgrade on `npm run verify` (lint, unit tests, build; `testCommand` in `.upshiftrc.json`), runs `npm ci && npm run verify` on the result, and writes the PR body with `pr-description --from-report`.
-- **Flaky networks can no longer hang a scan.** Unbounded requests now time out:
-  - PyPI and crates.io lookups (Python/Rust scans without pip or cargo-outdated)
-  - the PyPI license lookup
-  - the Radar report upload
-  - npm registry calls in `changelog`/`compare`
-  - notifications, credits and billing calls
+- **Safest-first `upshift plan` ordering and single `npm audit` memoization.** Fixed `plan` comparator so steps sort by bump tier (`patch -> minor -> major`), then risk (`low -> medium -> high`), breaking ties by `package.json` declaration order, and memoized `npm audit` per directory within each `plan`, `suggest`, and batch `upgrade` run.
+- **Strict `explain --ai --json` error contract.** Missing AI configuration or provider failures under `--ai --json` now exit `1` with a structured JSON error document instead of exiting `0` with ANSI escape sequences inside `aiAnalysis`.
+- **Non-Node adapter correctness.** Awaited rollback commands across Python, Ruby, and Go adapters; added clean `uv.lock` and Rust `Cargo.toml` scan-only messages; updated `pip` upgrades to rewrite `requirements.txt` / `requirements-dev.txt` pins/ranges before `pip install -r`; and updated Ruby upgrades to rewrite `Gemfile` constraints when `--to <version>` is provided.
+- **Accurate `upshift doctor`.** Removed dead SaaS token/reachability checks and corrected the Git check note (rollback uses `.upshift/backups`, not Git).
+- **Untested upgrades are `unverified`, and rollbacks restore exact bytes.** Empty or placeholder `"no test specified"` scripts no longer masquerade as passing or trigger spurious rollbacks; `upgrade`, `upgrade --isolate`, and `rollback` restore exact manifest/lockfile bytes (and delete newly created lockfiles) after reinstall.
+- **Peer-conflict reversion in `upgrade --isolate`.** Reverts both `ERESOLVE` install failures and `legacy-peer-deps` lockfile peer violations with `stage: "peer"`.
+- **Cold-clone npm workspaces, bounded HTTP retries, and strict scan failure exit codes.** Uninstalled npm workspaces query the configured registry while skipping sibling workspace links; all registry GETs use bounded timeouts and retries (`UPSHIFT_HTTP_TIMEOUT_MS`, `UPSHIFT_HTTP_RETRIES`); and broken manifests or failed outdated checks exit `1` across `scan`, `debt`, `plan`, `suggest`, `pr-description`, and batch `upgrade`. (#63)
 
-  Registry GETs (npm, Yarn 2+, PyPI, crates.io, RubyGems, npm downloads) retry `429`/`502`/`503`/`504` and connection errors up to 2 times, honouring `Retry-After` but never waiting more than 5s. Timeouts and `POST`s are never retried. New `UPSHIFT_HTTP_RETRIES` (default 2, `0` disables). Approval webhooks get 60s, and no answer counts as not approved.
-- **An unreachable npm downloads API no longer inflates `plan`/`explain --risk` risk.** A failed lookup counted as "Low popularity (0 weekly downloads)" and raised patch updates to medium risk.
-- **Batch `upgrade` exited `0` when the outdated check failed.** A registry auth error (`npm ERR! code E401`), a pnpm JSON error or unreadable output was read as "All dependencies are up to date!", so a scheduled job went green without doing anything. Batch upgrade now uses the same strict reader as `scan`: it exits `1` and reports `OUTDATED_FAILED` with the package manager's error.
-- **`debt` / `pr-description` no longer report a failed scan as "nothing outdated".** They exit `1` with the reason (`--json`: `{"error":{"code":"OUTDATED_FAILED",...}}`). (#63)
-- **npm workspaces no longer scan as "up to date" before install.** On a fresh clone, `npm outdated` prints `{}` at the workspace root and in every workspace package, even when `package-lock.json` is committed. This made `scan`, `debt` and `plan` report nothing outdated with exit `0`. Upshift now compares declared ranges with the registry in that case (`npm_config_registry` / `.npmrc` `registry=`, default registry.npmjs.org), with current versions from `package-lock.json`. If the registry is unreachable, it fails with `OUTDATED_FAILED`.
-- **Sibling workspaces are no longer "upgraded" to unrelated registry packages.** An installed npm workspace that depends on a sibling (`"ui": "^1.0.0"`, linked by npm) had it compared with the registry's unrelated `ui`. That was reported as a major upgrade, `1.0.0 -> 0.2.5`, which is really a downgrade, and `plan` scheduled it first.
-- **A malformed `pnpm-workspace.yaml` is an error.** A half-quoted pattern (`- "packages/*`), an unterminated `[` list or a scalar `packages:` used to give a workspace with no packages. `workspaces` now exits `1` with `INVALID_MONOREPO_CONFIG` and the line number.
-- **A broken sibling `package.json` is named.** npm fails the whole workspace with errors like "Exit prior to config file resolving". The `OUTDATED_FAILED` message now lists the workspace `package.json` files npm can't read.
-- **yarn.lock parsing.** Berry's quoted multi-range keys (`"ms@npm:^2.0.0, ms@npm:^2.1.3":`) were missed. `npm:` aliases and `patch:` entries were filed under the wrong name. Workspace entries (`0.0.0-use.local`) could be read as versions. (#63)
-- **No phantom debt from open ranges.** Without a lockfile entry, `current` comes from the package manager's in-range `wanted` before the range floor, so `>=1.0.0` is no longer treated as 1.0.0. (#63)
+### Docs & Tests
 
-### Docs
-
-- README: `upshift plan --json` output contract (fields, order, empty and failure behaviour) and "Network timeouts and retries". The `plan --help` text summarizes the JSON shape.
-- README:
-  - "Excluding packages", covering glob rules and edge cases.
-  - "Fresh clones, lockfiles and monorepos".
-  - "Weekly upgrade PR with GitHub Actions".
-  - The exit-code contract, which now includes "outdated check failed → 1".
-- `scan --help` and `plan --help` examples for `--exclude`. (#63)
-- [docs/LAUNCH.md](docs/LAUNCH.md): the v0.6.0 release checklist and post-release smoke tests.
-
-### Tests
-
-- Exit-code contract suite for batch `upgrade`, `scan`, `debt` and `plan`, run through the real commands.
-- `--json` schema contract suite for `scan`, `debt` and `plan`: exact keys and types for the normal, empty, excluded and failure documents.
-- Glob edge cases for `--exclude`.
-- Offline ranking eval for `suggest` (`tests/evals/suggest-ranking.json`): exact expected order per case, with known gaps recorded. It checks ranking policy on hand-written fixtures, not whether upgrades succeed in real projects.
-- Yarn 4.19 and pnpm 10.28 monorepo fixtures. (#63)
-- npm 10 workspace fixtures (real `package-lock.json` and `npm outdated` output). They cover cold and installed clones, no lockfile, `workspace:*`, a same-named registry package, an unreachable registry, `.npmrc` registries, and malformed `package.json` / `package-lock.json` / `pnpm-workspace.yaml`. They run through `scan`, `debt`, `plan` and `workspaces`.
+- Rewrote `README.md`, `docs/PRIVACY_AND_TELEMETRY.md`, `SECURITY.md`, `CONTRIBUTING.md`, `RELEASE_CANDIDATE.md`, `docs/LAUNCH.md`, and `DEPTH.md` for the pure Apache-2.0 OSS architecture.
+- Added `src/lib/fix-corruption-and-evidence.test.ts`, `src/lib/clipboard.test.ts`, Windows `.cmd` spawn unit tests, default-off telemetry tests, and dead-SaaS-URL doc/source guards in `src/docs.test.ts`.
 
 ## 0.5.9 (2026-12-12)
 

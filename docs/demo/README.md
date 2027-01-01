@@ -69,15 +69,11 @@ behaviour described is what `src/lib/*.ts` does on `main`.
 The demo never calls a paid or authenticated endpoint:
 
 - **No `--ai`.** The demo never calls a model. (`explain --ai` and `fix` are
-  free and unmetered with your own API key or a local model; only the
-  optional Hosted AI uses credits.)
-- **Upgrade signal stays local.** After an upgrade, `reportUpgradeSignal`
-  makes a best-effort POST to `$UPSHIFT_API_URL/api/confidence/signal`
-  (default `https://upshiftai.dev`). The tape and `rehearse.sh` set
-  `UPSHIFT_API_URL=http://127.0.0.1:9`, a closed port, so the POST fails
-  silently and nothing leaves the machine.
-- **No audit log or org credits.** `UPSHIFT_AUDIT_URL`,
-  `UPSHIFT_API_TOKEN` and `UPSHIFT_CREDITS_ENDPOINT` are cleared.
+  100% free and unmetered with your own API key or a local model.)
+- **Telemetry is off by default.** `reportUpgradeSignal` is disabled by default
+  and makes zero network calls unless explicitly opted in with both
+  `UPSHIFT_TELEMETRY=1` and `UPSHIFT_API_URL`.
+- **No audit webhook.** `UPSHIFT_AUDIT_URL` is cleared.
 - **The npm registry is the only network dependency.** The hidden setup runs
   `npm cache add chalk@5.3.0` and sets `npm_config_prefer_offline=true`, so
   the recorded upgrade installs from the local cache. `explain` still runs

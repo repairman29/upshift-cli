@@ -22,7 +22,7 @@ const PERMISSIVE = new Set([
 /** Permissive but require attribution notices */
 const NOTICE_REQUIRED = new Set(["Apache-2.0", "BSD-3-Clause", "BSD-2-Clause"]);
 
-/** Copyleft — require source disclosure if distributed */
+/** Copyleft - require source disclosure if distributed */
 const COPYLEFT = new Set([
   "GPL-2.0",
   "GPL-2.0-only",
@@ -52,7 +52,7 @@ export function licenseCommand(): Command {
     .description("Scan dependencies for license compliance")
     .option("--cwd <path>", "Project directory", process.cwd())
     .option("--deny <licenses>", "Comma-separated denied SPDX IDs (e.g. GPL-3.0,AGPL-3.0)")
-    .option("--allow <licenses>", "Strict allowlist — only permit these SPDX IDs")
+    .option("--allow <licenses>", "Strict allowlist - only permit these SPDX IDs")
     .option("--copyleft", "Flag all copyleft licenses as violations", false)
     .option("--json", "Output as JSON", false)
     .option("--output <file>", "Write JSON report to file")

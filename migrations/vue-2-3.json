@@ -48,6 +48,6 @@
   ],
   "links": [
     "https://v3-migration.vuejs.org/",
-    "https://vuejs.org/guide/migration/introduction.html"
+    "https://v3-migration.vuejs.org/breaking-changes/"
   ]
 }

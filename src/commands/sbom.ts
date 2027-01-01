@@ -106,7 +106,13 @@ export function buildExternalReferences(
   return refs;
 }
 
-export function buildCycloneDxSbom(pkg: any, deps: Record<string, string>, cwd: string): string {
+type SbomPackageMeta = {
+  name?: string;
+  version?: string;
+  description?: string;
+};
+
+export function buildCycloneDxSbom(pkg: SbomPackageMeta, deps: Record<string, string>, cwd: string): string {
   const serialNumber = `urn:uuid:${crypto.randomUUID()}`;
   const now = new Date().toISOString();
 
@@ -124,7 +130,7 @@ export function buildCycloneDxSbom(pkg: any, deps: Record<string, string>, cwd: 
       installedPkg = JSON.parse(fs.readFileSync(path.join(cwd, "node_modules", name, "package.json"), "utf8"));
       installedVersion = installedPkg?.version ?? version;
     } catch {
-      // Not installed — use declared version
+      // Not installed - use declared version
     }
 
     const purl = `pkg:npm/${name.startsWith("@") ? name.slice(1) : name}@${installedVersion}`;
@@ -161,7 +167,7 @@ export function buildCycloneDxSbom(pkg: any, deps: Record<string, string>, cwd: 
   return JSON.stringify(sbom, null, 2);
 }
 
-function buildSpdxSbom(pkg: any, deps: Record<string, string>, cwd: string): string {
+function buildSpdxSbom(pkg: SbomPackageMeta, deps: Record<string, string>, cwd: string): string {
   const now = new Date().toISOString();
   const projectName = pkg.name ?? path.basename(cwd);
   const projectVersion = pkg.version ?? "0.0.0";
@@ -198,7 +204,7 @@ function buildSpdxSbom(pkg: any, deps: Record<string, string>, cwd: string): str
     `DataLicense: CC0-1.0`,
     `SPDXID: SPDXRef-DOCUMENT`,
     `DocumentName: ${projectName}`,
-    `DocumentNamespace: https://upshiftai.dev/sbom/${projectName}-${projectVersion}-${Date.now()}`,
+    `DocumentNamespace: https://github.com/repairman29/upshift-cli/sbom/${projectName}-${projectVersion}-${crypto.randomUUID()}`,
     `Creator: Tool: upshift-cli`,
     `Created: ${now}`,
     ``,

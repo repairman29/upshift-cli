@@ -1,13 +1,13 @@
 name: "Upshift Dependency Scan"
-description: "Scan dependencies for outdated packages, vulnerabilities, and get an A–F health score"
-author: "Upshift AI"
+description: "Scan dependencies for outdated packages, vulnerabilities, and get an A-F health score"
+author: "Jeff Adkins"
 branding:
   icon: "arrow-up-circle"
   color: "green"
 
 inputs:
   upshift-token:
-    description: "Optional Upshift API token (for Hosted AI, org credits, and Radar; BYOK & local AI are free)"
+    description: "Deprecated no-op (Upshift v0.6.0+ is 100% free and Apache-2.0)"
     required: false
     default: ""
   github-token:
@@ -23,7 +23,7 @@ inputs:
     required: false
     default: "20"
   health-score:
-    description: "Run upshift radar --score to compute A–F health grade"
+    description: "Run upshift radar --score to compute A-F health grade"
     required: false
     default: "true"
   fail-on:
@@ -54,10 +54,10 @@ outputs:
     description: "Number of critical vulnerabilities"
     value: ${{ steps.scan.outputs.critical-count }}
   health-score:
-    description: "Numeric health score (0–100)"
+    description: "Numeric health score (0-100)"
     value: ${{ steps.radar.outputs.health-score }}
   health-grade:
-    description: "Letter health grade (A–F)"
+    description: "Letter health grade (A-F)"
     value: ${{ steps.radar.outputs.health-grade }}
   package-manager:
     description: "Package manager detected in working-directory (npm | yarn | pnpm)"
@@ -90,15 +90,15 @@ runs:
         DECLARED="${DECLARED%%+*}"
         case "$PM" in
           pnpm)
-            if [ "${DECLARED%%@*}" = "pnpm" ]; then
-              npm install -g "$DECLARED"
+            if [[ "$DECLARED" =~ ^pnpm@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              npm install -g --ignore-scripts "$DECLARED"
             elif ! command -v pnpm > /dev/null 2>&1; then
-              npm install -g pnpm
+              npm install -g --ignore-scripts pnpm
             fi
             ;;
           yarn)
             YARN_MAJOR=""
-            if [ "${DECLARED%%@*}" = "yarn" ]; then
+            if [[ "$DECLARED" =~ ^yarn@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
               YARN_MAJOR="${DECLARED#yarn@}"
               YARN_MAJOR="${YARN_MAJOR%%.*}"
             fi
@@ -107,7 +107,7 @@ runs:
               echo "COREPACK_ENABLE_DOWNLOAD_PROMPT=0" >> "$GITHUB_ENV"
               corepack enable
             elif ! command -v yarn > /dev/null 2>&1; then
-              npm install -g yarn
+              npm install -g --ignore-scripts yarn
             fi
             ;;
         esac
@@ -118,8 +118,6 @@ runs:
       id: scan
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      env:
-        UPSHIFT_API_TOKEN: ${{ inputs.upshift-token }}
       run: |
         set +e
         # Keep stderr out of the JSON report: warnings there would make jq fail and
@@ -138,10 +136,10 @@ runs:
         CRITICAL=$(jq '.vulnerabilities.counts.critical // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
         HIGH=$(jq '.vulnerabilities.counts.high // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
 
-        echo "outdated-count=$OUTDATED" >> $GITHUB_OUTPUT
-        echo "vulnerability-count=$VULNS" >> $GITHUB_OUTPUT
-        echo "critical-count=$CRITICAL" >> $GITHUB_OUTPUT
-        echo "high-count=$HIGH" >> $GITHUB_OUTPUT
+        echo "outdated-count=$OUTDATED" >> "$GITHUB_OUTPUT"
+        echo "vulnerability-count=$VULNS" >> "$GITHUB_OUTPUT"
+        echo "critical-count=$CRITICAL" >> "$GITHUB_OUTPUT"
+        echo "high-count=$HIGH" >> "$GITHUB_OUTPUT"
 
         echo "Outdated: $OUTDATED  Vulnerabilities: $VULNS  Critical: $CRITICAL"
 
@@ -150,8 +148,6 @@ runs:
       if: ${{ inputs.health-score == 'true' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      env:
-        UPSHIFT_API_TOKEN: ${{ inputs.upshift-token }}
       run: |
         set +e
         RADAR_OUT=$(upshift radar --score --json 2>/dev/null)
@@ -160,21 +156,21 @@ runs:
         SCORE=$(echo "$RADAR_OUT" | jq -r '.score // ""' 2>/dev/null || echo "")
         GRADE=$(echo "$RADAR_OUT" | jq -r '.grade // ""' 2>/dev/null || echo "")
 
-        echo "health-score=${SCORE}" >> $GITHUB_OUTPUT
-        echo "health-grade=${GRADE}" >> $GITHUB_OUTPUT
+        echo "health-score=${SCORE}" >> "$GITHUB_OUTPUT"
+        echo "health-grade=${GRADE}" >> "$GITHUB_OUTPUT"
 
         echo "Health: ${SCORE}/100 (${GRADE})"
 
     - name: Write job summary
       shell: bash
+      env:
+        OUTDATED: ${{ steps.scan.outputs.outdated-count }}
+        VULNS: ${{ steps.scan.outputs.vulnerability-count }}
+        CRITICAL: ${{ steps.scan.outputs.critical-count }}
+        HIGH: ${{ steps.scan.outputs.high-count }}
+        SCORE: ${{ steps.radar.outputs.health-score }}
+        GRADE: ${{ steps.radar.outputs.health-grade }}
       run: |
-        OUTDATED="${{ steps.scan.outputs.outdated-count }}"
-        VULNS="${{ steps.scan.outputs.vulnerability-count }}"
-        CRITICAL="${{ steps.scan.outputs.critical-count }}"
-        HIGH="${{ steps.scan.outputs.high-count }}"
-        SCORE="${{ steps.radar.outputs.health-score }}"
-        GRADE="${{ steps.radar.outputs.health-grade }}"
-
         {
           echo "## 📦 Upshift Dependency Report"
           echo ""
@@ -189,31 +185,37 @@ runs:
           echo "| Critical | ${CRITICAL} |"
           echo "| High | ${HIGH} |"
           echo ""
-          if [ "${CRITICAL}" -gt 0 ] || [ "${HIGH}" -gt 0 ]; then
+          if [ "${CRITICAL:-0}" -gt 0 ] || [ "${HIGH:-0}" -gt 0 ]; then
             echo "⚠️ **Security vulnerabilities require attention.** Run \`upshift audit --ai\` for AI-powered remediation."
             echo ""
-          elif [ "${OUTDATED}" -gt 0 ]; then
-            echo "📦 Dependencies are outdated. Run \`upshift upgrade\` for safe single-package upgrades."
+          elif [ "${OUTDATED:-0}" -gt 0 ]; then
+            echo "📦 Dependencies are outdated. Run \`upshift upgrade\` for safe test-gated upgrades."
             echo ""
           else
             echo "✅ All dependencies are current with no known vulnerabilities."
             echo ""
           fi
           echo "---"
-          echo "*Scanned by [Upshift](https://upshiftai.dev) · [Docs](https://upshiftai.dev/docs/github-action)*"
-        } >> $GITHUB_STEP_SUMMARY
+          echo "*Scanned by [Upshift](https://github.com/repairman29/upshift-cli) · [Docs](https://github.com/repairman29/upshift-cli#github-action)*"
+        } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Comment on PR
       if: ${{ inputs.comment-on-pr == 'true' && github.event_name == 'pull_request' }}
       uses: actions/github-script@v7
+      env:
+        UPSHIFT_OUTDATED_COUNT: ${{ steps.scan.outputs.outdated-count }}
+        UPSHIFT_VULN_COUNT: ${{ steps.scan.outputs.vulnerability-count }}
+        UPSHIFT_CRITICAL_COUNT: ${{ steps.scan.outputs.critical-count }}
+        UPSHIFT_HEALTH_SCORE: ${{ steps.radar.outputs.health-score }}
+        UPSHIFT_HEALTH_GRADE: ${{ steps.radar.outputs.health-grade }}
       with:
         github-token: ${{ inputs.github-token }}
         script: |
-          const outdated = parseInt('${{ steps.scan.outputs.outdated-count }}') || 0;
-          const vulns = parseInt('${{ steps.scan.outputs.vulnerability-count }}') || 0;
-          const critical = parseInt('${{ steps.scan.outputs.critical-count }}') || 0;
-          const score = '${{ steps.radar.outputs.health-score }}';
-          const grade = '${{ steps.radar.outputs.health-grade }}';
+          const outdated = parseInt(process.env.UPSHIFT_OUTDATED_COUNT || '0', 10) || 0;
+          const vulns = parseInt(process.env.UPSHIFT_VULN_COUNT || '0', 10) || 0;
+          const critical = parseInt(process.env.UPSHIFT_CRITICAL_COUNT || '0', 10) || 0;
+          const score = process.env.UPSHIFT_HEALTH_SCORE || '';
+          const grade = process.env.UPSHIFT_HEALTH_GRADE || '';
 
           const gradeEmoji = { A: '🟢', B: '🟡', C: '🟡', D: '🔴', F: '🔴' };
 
@@ -235,18 +237,12 @@ runs:
           } else if (vulns > 0) {
             body += `⚠️ Vulnerabilities found. Run \`upshift explain <pkg>\` for details.\n\n`;
           } else if (outdated > 0) {
-            body += `📦 Some dependencies are outdated. Run \`upshift upgrade <pkg>\` for safe upgrades.\n\n`;
+            body += `📦 Some dependencies are outdated. Run \`upshift upgrade <pkg>\` for test-gated upgrades.\n\n`;
           } else {
             body += `✅ All dependencies are up to date with no known vulnerabilities.\n\n`;
           }
 
-          const hasToken = Boolean('${{ inputs.upshift-token }}');
-          if (!hasToken && (outdated > 0 || vulns > 0)) {
-            body += `---\n`;
-            body += `💡 **Get AI explanations and automatic code fixes** — free & unmetered with your own API key (\`OPENAI_API_KEY\` / \`ANTHROPIC_API_KEY\`) or local model, or use optional [Hosted AI](https://upshiftai.dev/pricing)\n\n`;
-          }
-
-          body += `*[Upshift](https://upshiftai.dev) · [Docs](https://upshiftai.dev/docs/github-action)*`;
+          body += `*[Upshift](https://github.com/repairman29/upshift-cli) · [Docs](https://github.com/repairman29/upshift-cli#github-action)*`;
 
           const { data: comments } = await github.rest.issues.listComments({
             owner: context.repo.owner,
@@ -281,12 +277,12 @@ runs:
 
     - name: Enforce failure threshold
       shell: bash
+      env:
+        CRITICAL: ${{ steps.scan.outputs.critical-count }}
+        HIGH: ${{ steps.scan.outputs.high-count }}
+        VULNS: ${{ steps.scan.outputs.vulnerability-count }}
+        FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        CRITICAL="${{ steps.scan.outputs.critical-count }}"
-        HIGH="${{ steps.scan.outputs.high-count }}"
-        VULNS="${{ steps.scan.outputs.vulnerability-count }}"
-        FAIL_ON="${{ inputs.fail-on }}"
-
         case "$FAIL_ON" in
           critical)
             if [ "${CRITICAL:-0}" -gt 0 ]; then

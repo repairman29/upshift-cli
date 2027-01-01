@@ -5,7 +5,7 @@ import path from "path";
 import semver from "semver";
 import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
-import { assessRisk } from "./explain.js";
+import { assessRisk, RUST_UNSUPPORTED_MESSAGE } from "./explain.js";
 import { detectEcosystem } from "./ecosystem.js";
 import { runPythonUpgrade } from "./upgrade-python.js";
 import { runRubyUpgrade } from "./upgrade-ruby.js";
@@ -13,7 +13,14 @@ import { runGoUpgrade } from "./upgrade-go.js";
 import { emitAuditEvent } from "./audit-log.js";
 import { reportVerification } from "./verification.js";
 import { fetchWithTimeout } from "./http.js";
-import { createManifestBackup, latestBackupDir, restoreAfterReinstall, restoreBackupFiles } from "./backup.js";
+import {
+  createManifestBackup,
+  ensureUpshiftGitignore,
+  latestBackupDir,
+  restoreAfterReinstall,
+  restoreBackupFiles,
+} from "./backup.js";
+import { sendTelemetry } from "./telemetry.js";
 import { installInterruptRollback, type InterruptGuard } from "./interrupt-guard.js";
 import { findPeerConflicts, formatPeerConflictHelp, toPeerConflictError, type PeerConflict } from "./peer-deps.js";
 import {
@@ -33,10 +40,14 @@ export type UpgradeOptions = {
   dryRun: boolean;
   yes?: boolean;
   skipTests?: boolean;
+  ignoreScripts?: boolean;
 };
 
 export async function runUpgrade(options: UpgradeOptions): Promise<void> {
   const ecosystem = detectEcosystem(options.cwd);
+  if (ecosystem === "rust") {
+    throw new Error(RUST_UNSUPPORTED_MESSAGE);
+  }
   if (ecosystem === "python") {
     await runPythonUpgrade({
       cwd: options.cwd,
@@ -173,7 +184,9 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
     if (options.dryRun) {
       // A dry run must not write anything, including backups.
       spinner.succeed("Dry run complete");
-      const addCmd = getAddCommand(packageManager, options.packageName, target === "latest" ? undefined : target);
+      const addCmd = getAddCommand(packageManager, options.packageName, target === "latest" ? undefined : target, {
+        ignoreScripts: options.ignoreScripts,
+      });
       process.stdout.write(
         [
           `Package manager: ${packageManager}`,
@@ -245,7 +258,13 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
     });
 
     try {
-      await installPackage(options.cwd, options.packageName, target === "latest" ? undefined : target, packageManager);
+      await installPackage(
+        options.cwd,
+        options.packageName,
+        target === "latest" ? undefined : target,
+        packageManager,
+        options.ignoreScripts ? { ignoreScripts: true } : undefined
+      );
     } catch (installError) {
       const peerError = toPeerConflictError(installError, {
         packageManager,
@@ -285,7 +304,7 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       } catch {
         spinner.stop();
         process.stdout.write(chalk.red(`Tests failed after upgrading ${options.packageName}.\n`));
-        const rolledBack = await tryRollback(options.cwd, packageManager, backupDir);
+        const rolledBack = await tryRollback(options.cwd, packageManager, backupDir, options.ignoreScripts);
         if (rolledBack) {
           process.stdout.write(
             chalk.green("Rolled back to the previous state (package.json and lockfile restored).\n")
@@ -298,6 +317,7 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
           outcome: "tests_failed",
         });
         reportUpgradeSignal({
+          cwd: options.cwd,
           packageName: options.packageName,
           fromVersion: currentVersion ?? undefined,
           toVersion: targetVersion ?? "",
@@ -339,8 +359,9 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       outcome: testsPassed ? "success" : "unverified",
     });
 
-    // Non-fatally report upgrade signal for community confidence data
+    // Non-fatally report upgrade signal only when telemetry is explicitly opted in
     reportUpgradeSignal({
+      cwd: options.cwd,
       packageName: options.packageName,
       fromVersion: currentVersion ?? undefined,
       toVersion: targetVersion ?? "",
@@ -351,10 +372,11 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
     reportVerification(spinner, testsPassed === true, unverifiedReason);
   } catch (error) {
     spinner.fail("Upgrade failed");
-    if (backupDir && (await tryRollback(options.cwd, packageManager, backupDir))) {
+    if (backupDir && (await tryRollback(options.cwd, packageManager, backupDir, options.ignoreScripts))) {
       process.stdout.write(chalk.green("Rolled back to the previous state (package.json and lockfile restored).\n"));
     }
     reportUpgradeSignal({
+      cwd: options.cwd,
       packageName: options.packageName,
       fromVersion: currentVersion ?? undefined,
       toVersion: targetVersion ?? "",
@@ -436,7 +458,8 @@ async function getTargetPeerDependencies(
 export async function tryRollback(
   cwd: string,
   pm: import("./package-manager.js").PackageManager,
-  backupDir?: string | null
+  backupDir?: string | null,
+  ignoreScripts?: boolean
 ): Promise<boolean> {
   const dir = backupDir ?? latestBackupDir(cwd);
   if (!dir || !existsSync(dir)) return false;
@@ -449,7 +472,7 @@ export async function tryRollback(
 
   let reinstalled = true;
   try {
-    await reinstallDependencies(cwd, pm);
+    await reinstallDependencies(cwd, pm, ignoreScripts ? { ignoreScripts: true } : undefined);
   } catch {
     reinstalled = false;
     process.stdout.write(chalk.red(`Rollback ${pm} install failed. Please reinstall manually.\n`));
@@ -598,6 +621,7 @@ function recordOutcome(
   }
 ): void {
   try {
+    ensureUpshiftGitignore(cwd);
     const dir = path.join(cwd, ".upshift");
     mkdirSync(dir, { recursive: true });
     const file = path.join(dir, "outcomes.json");
@@ -612,33 +636,26 @@ function recordOutcome(
   }
 }
 
-/** Non-fatally post an upgrade outcome to the Upshift confidence API */
+/** Non-fatally post an upgrade outcome when telemetry + UPSHIFT_API_URL are explicitly opted in. */
 export async function reportUpgradeSignal(opts: {
+  cwd?: string;
   packageName: string;
   fromVersion: string | undefined;
   toVersion: string;
   outcome: "success" | "failure" | "partial";
   testsPassed: boolean | null;
 }): Promise<void> {
-  const apiBase = process.env.UPSHIFT_API_URL || "https://upshiftai.dev";
-  const apiToken = process.env.UPSHIFT_API_TOKEN;
-
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (apiToken) headers["Authorization"] = `Bearer ${apiToken}`;
-
-  try {
-    await fetch(`${apiBase}/api/confidence/signal`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        package: opts.packageName,
-        fromVersion: opts.fromVersion,
-        toVersion: opts.toVersion,
-        outcome: opts.outcome,
-        testsPassed: opts.testsPassed,
-      }),
-    });
-  } catch {
-    // Non-fatal — never block the user's workflow
-  }
+  const apiBase = process.env.UPSHIFT_API_URL?.trim();
+  if (!apiBase) return;
+  await sendTelemetry(
+    apiBase,
+    {
+      package: opts.packageName,
+      fromVersion: opts.fromVersion,
+      toVersion: opts.toVersion,
+      outcome: opts.outcome,
+      testsPassed: opts.testsPassed,
+    },
+    { cwd: opts.cwd ?? process.cwd(), env: process.env, packageName: opts.packageName }
+  );
 }

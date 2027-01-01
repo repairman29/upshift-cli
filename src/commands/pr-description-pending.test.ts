@@ -26,9 +26,9 @@ const scan = (...outdated: ReturnType<typeof entry>[]) =>
   vi.mocked(runScanData).mockResolvedValue({ packageManager: "npm", outdated, vulnerabilities: null });
 const run = (...args: string[]) => prDescriptionCommand().parseAsync(["node", "x", "--cwd", dir, ...args]);
 
-/** Put a fake `xclip`/`pbcopy` first on PATH. */
+/** Put a fake `xclip`/`pbcopy`/`wl-copy` first on PATH. */
 function fakeClipboard(script: string): void {
-  for (const tool of ["xclip", "pbcopy"]) {
+  for (const tool of ["xclip", "pbcopy", "wl-copy"]) {
     writeFileSync(path.join(dir, tool), `#!/bin/sh\n${script}\n`);
     chmodSync(path.join(dir, tool), 0o755);
   }
@@ -37,6 +37,7 @@ function fakeClipboard(script: string): void {
 
 beforeEach(() => {
   clearConfigCache();
+  vi.stubEnv("WAYLAND_DISPLAY", "");
   dir = mkdtempSync(path.join(os.tmpdir(), "upshift-prdesc-"));
   out = "";
   err = "";
@@ -51,10 +52,11 @@ beforeEach(() => {
 afterEach(() => {
   process.env.PATH = originalPath;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe("pr-description --clipboard", () => {
+describe.skipIf(process.platform === "win32")("pr-description --clipboard", () => {
   it("copies the text verbatim and never runs backticks or $() in it", async () => {
     const copied = path.join(dir, "copied.md");
     const marker = path.join(dir, "executed");

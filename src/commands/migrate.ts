@@ -7,7 +7,13 @@ import {
   applyTemplate,
   type MigrationTemplate,
 } from "../lib/migrate.js";
-import { applyTemplateAstSteps, packageBumpCommand, stepKind, type TemplateStep } from "../lib/migrate-ast.js";
+import {
+  applyTemplateAstSteps,
+  packageBumpCommand,
+  stepKind,
+  templateKind,
+  type TemplateStep,
+} from "../lib/migrate-ast.js";
 
 export function migrateCommand(): Command {
   return new Command("migrate")
@@ -17,7 +23,7 @@ export function migrateCommand(): Command {
     .option("--template-file <path>", "Path to a custom migration JSON file (overrides --template)")
     .option("--dry-run", "Show what would be changed without modifying files", false)
     .option("--list", "List available templates (all, or for the given package)")
-    .option("--submit", "Submit a local template file to the Upshift community library")
+    .option("--submit", "Submit a local template file (requires UPSHIFT_API_URL or open a GitHub PR)")
     .option("--submit-file <path>", "Path to the template JSON to submit")
     .option("--cwd <path>", "Project directory", process.cwd())
     .action(async (pkg: string | undefined, options) => {
@@ -29,7 +35,7 @@ export function migrateCommand(): Command {
       }
 
       if (options.list && !options.templateFile) {
-        const templates = listTemplates(pkg);
+        const templates = listTemplates(pkg, cwd);
         if (templates.length === 0) {
           process.stdout.write(chalk.yellow(`No migration templates found${pkg ? ` for "${pkg}"` : ""}.\n`));
           process.stdout.write(
@@ -41,8 +47,10 @@ export function migrateCommand(): Command {
         }
         process.stdout.write(chalk.bold(pkg ? `Templates for ${pkg}:\n\n` : "Available migration templates:\n\n"));
         for (const t of templates) {
-          process.stdout.write(`  ${chalk.cyan(t.name)} — ${t.description}\n`);
-          process.stdout.write(`    ${pkg ? "" : `${t.package} `}${t.from} → ${t.to}\n`);
+          const kind = templateKind(t);
+          const kindLabel = kind === "codemod" ? chalk.green("[codemod]") : chalk.yellow("[guide]");
+          process.stdout.write(`  ${chalk.cyan(t.name)} ${kindLabel} - ${t.description}\n`);
+          process.stdout.write(`    ${pkg ? "" : `${t.package} `}${t.from} -> ${t.to}\n`);
           if (t.links?.length) {
             process.stdout.write(`    ${chalk.gray(t.links[0])}\n`);
           }
@@ -68,7 +76,7 @@ export function migrateCommand(): Command {
           process.exit(1);
         }
       } else if (options.template) {
-        const all = listTemplates(pkg);
+        const all = listTemplates(pkg, cwd);
         template = all.find((t) => t.name === options.template || t.id === options.template) ?? null;
         if (!template) {
           const availableIds = all.map((t) => t.id ?? t.name);
@@ -81,7 +89,7 @@ export function migrateCommand(): Command {
           process.exit(1);
         }
       } else {
-        template = pkg ? findTemplate(pkg) : null;
+        template = pkg ? findTemplate(pkg, undefined, undefined, cwd) : null;
       }
 
       if (!template) {
@@ -109,7 +117,7 @@ export function migrateCommand(): Command {
           manualSteps++;
           process.stdout.write(chalk.yellow(`  ☐ ${sr.description} (manual)\n`));
         } else if (sr.skipped) {
-          process.stdout.write(chalk.gray(`  ↓ ${sr.description} — no match found\n`));
+          process.stdout.write(chalk.gray(`  ↓ ${sr.description} - no match found\n`));
         } else if (sr.filesModified.length === 0) {
           // package step
           process.stdout.write(chalk.cyan(`  ○ ${sr.description}\n`));
@@ -118,7 +126,7 @@ export function migrateCommand(): Command {
           const occWord = sr.occurrences === 1 ? "occurrence" : "occurrences";
           process.stdout.write(
             chalk.green(`  ✔ ${sr.description}`) +
-              chalk.gray(` — ${sr.occurrences} ${occWord} in ${sr.filesModified.length} ${fileWord}\n`)
+              chalk.gray(` - ${sr.occurrences} ${occWord} in ${sr.filesModified.length} ${fileWord}\n`)
           );
           for (const f of sr.filesModified) {
             process.stdout.write(chalk.gray(`      ${f}\n`));
@@ -148,7 +156,7 @@ export function migrateCommand(): Command {
       }
 
       if (options.dryRun) {
-        process.stdout.write(chalk.gray("\nDry run — no files modified. Remove --dry-run to apply.\n"));
+        process.stdout.write(chalk.gray("\nDry run - no files modified. Remove --dry-run to apply.\n"));
       } else {
         const totalFiles = result.filesModified.length;
         const totalOcc = result.totalOccurrences;
@@ -173,19 +181,22 @@ export function migrateCommand(): Command {
 }
 
 async function submitTemplate(filePath: string | undefined, cwd: string): Promise<void> {
-  const chalk = (await import("chalk")).default;
   const fs = await import("fs");
   const path = await import("path");
   const readline = await import("readline");
 
-  // Find the template file
-  let templatePath: string;
-  if (filePath) {
-    templatePath = path.resolve(filePath);
-  } else {
-    // Look for .upshift-template.json in cwd
-    templatePath = path.join(cwd, ".upshift-template.json");
+  const apiBase = process.env.UPSHIFT_API_URL?.trim();
+  if (!apiBase) {
+    console.error(
+      chalk.yellow(
+        "Hosted template submission was removed in v0.6.0. Add your template JSON under migrations/ and open a pull request at https://github.com/repairman29/upshift-cli/pulls (or set UPSHIFT_API_URL to submit to a self-hosted registry)."
+      )
+    );
+    process.exit(1);
   }
+
+  // Find the template file
+  const templatePath = filePath ? path.resolve(filePath) : path.join(cwd, ".upshift-template.json");
 
   if (!fs.existsSync(templatePath)) {
     console.error(chalk.red(`Template file not found: ${templatePath}`));
@@ -202,7 +213,6 @@ async function submitTemplate(filePath: string | undefined, cwd: string): Promis
     process.exit(1);
   }
 
-  // Validate required fields
   const required = ["id", "name", "package", "fromVersion", "toVersion", "steps"];
   const missing = required.filter((k) => !(k in template));
   if (missing.length > 0) {
@@ -210,20 +220,18 @@ async function submitTemplate(filePath: string | undefined, cwd: string): Promis
     process.exit(1);
   }
 
-  // Preview
   console.log("");
   console.log(chalk.bold("  Template preview:"));
   console.log("");
   console.log(`  ID:       ${chalk.cyan(String(template.id))}`);
   console.log(`  Name:     ${template.name}`);
-  console.log(`  Package:  ${template.package} ${template.fromVersion} → ${template.toVersion}`);
+  console.log(`  Package:  ${template.package} ${template.fromVersion} -> ${template.toVersion}`);
   console.log(`  Steps:    ${Array.isArray(template.steps) ? template.steps.length : "?"}`);
   console.log("");
 
-  // Confirm
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const confirmed = await new Promise<boolean>((resolve) => {
-    rl.question(chalk.yellow("  Submit this template to the Upshift community library? [y/N] "), (ans) => {
+    rl.question(chalk.yellow(`  Submit this template to ${apiBase}? [y/N] `), (ans) => {
       rl.close();
       resolve(ans.toLowerCase() === "y" || ans.toLowerCase() === "yes");
     });
@@ -234,41 +242,22 @@ async function submitTemplate(filePath: string | undefined, cwd: string): Promis
     return;
   }
 
-  // Submit
-  const apiBase = process.env.UPSHIFT_API_URL || "https://upshiftai.dev";
-  const apiToken = process.env.UPSHIFT_API_TOKEN;
-
   const spinner = (await import("ora")).default("Submitting template...").start();
 
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (apiToken) headers["Authorization"] = `Bearer ${apiToken}`;
-
-    const res = await fetch(`${apiBase}/api/templates/submit`, {
+    const res = await fetch(`${apiBase.replace(/\/+$/, "")}/api/templates/submit`, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ template }),
     });
 
-    if (res.status === 401) {
-      spinner.fail("Authentication required");
-      console.error(
-        chalk.yellow(
-          "\n  Set UPSHIFT_API_TOKEN to submit templates. Get a token at https://upshiftai.dev/dashboard/api-keys"
-        )
-      );
-      process.exit(1);
-    }
-
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      spinner.fail(`Submission failed: ${(data as any).error || res.status}`);
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      spinner.fail(`Submission failed: ${data.error || res.status}`);
       process.exit(1);
     }
 
     spinner.succeed("Template submitted!");
-    console.log(chalk.gray("\n  Your template will be reviewed and published to the community library."));
-    console.log(chalk.gray("  Track status at: https://upshiftai.dev/community/templates"));
     console.log("");
   } catch (err) {
     spinner.fail("Network error");

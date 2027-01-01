@@ -25,7 +25,7 @@ export type ScanOptions = {
   json: boolean;
   licenses?: boolean;
   report?: string;
-  /** When set with report, POST report to Radar Pro (env UPSHIFT_RADAR_UPLOAD_URL + UPSHIFT_RADAR_TOKEN) */
+  /** When set with report, POST report to a self-hosted Radar endpoint (env UPSHIFT_RADAR_UPLOAD_URL + UPSHIFT_RADAR_TOKEN) */
   uploadUrl?: string;
   uploadToken?: string;
   /** Package names / globs to leave out (from --exclude); the config's `exclude`/`ignore`/`scan.exclude` are added. */
@@ -55,7 +55,7 @@ async function uploadReport(uploadUrl: string, token: string, report: Record<str
   });
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`Radar Pro upload failed (${res.status}): ${err}`);
+    throw new Error(`Radar report upload failed (${res.status}): ${err}`);
   }
 }
 
@@ -725,11 +725,11 @@ function renderCargoAudit(audit: {
   for (const v of audit.vulnerabilities) {
     const sev = v.severity ?? "unknown";
     const sevColor = sev === "critical" ? chalk.bgRed : sev === "high" ? chalk.red : chalk.yellow;
-    process.stdout.write(`  ${sevColor(sev.toUpperCase())} ${chalk.bold(v.package)} ${v.version} — ${v.title}\n`);
+    process.stdout.write(`  ${sevColor(sev.toUpperCase())} ${chalk.bold(v.package)} ${v.version} - ${v.title}\n`);
     if (v.url) process.stdout.write(`    ${chalk.gray(v.url)}\n`);
   }
   for (const w of audit.warnings) {
-    process.stdout.write(`  ${chalk.yellow("WARN")} ${chalk.bold(w.package)} — ${w.title} (${w.kind})\n`);
+    process.stdout.write(`  ${chalk.yellow("WARN")} ${chalk.bold(w.package)} - ${w.title} (${w.kind})\n`);
   }
   process.stdout.write("\n");
 }

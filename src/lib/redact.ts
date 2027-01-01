@@ -12,6 +12,7 @@ const MASK = "[REDACTED]";
 /** Env vars whose values are credentials and must never appear verbatim in output. */
 export const SECRET_ENV_VARS = [
   "UPSHIFT_API_TOKEN",
+  "UPSHIFT_RADAR_TOKEN",
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "GEMINI_API_KEY",
@@ -88,3 +89,5 @@ export function describeSecret(value: string | undefined): string {
   if (!value) return "Not set";
   return `Set (${value.length} chars, redacted)`;
 }
+
+export { redactSecrets as redactText };

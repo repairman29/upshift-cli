@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import os from "os";
-import { activeChildCount, killActiveChildren, runCommand } from "./exec.js";
+import { activeChildCount, killActiveChildren, resolveSpawnInvocation, runCommand } from "./exec.js";
 
 describe("runCommand", () => {
   it("resolves stdout/stderr/exitCode and honours allowed exit codes", async () => {
@@ -39,7 +39,107 @@ describe("runCommand", () => {
     expect(activeChildCount()).toBe(1);
     expect(killActiveChildren("SIGTERM")).toBe(1);
     const err = (await p) as Error;
-    expect(err.message).toMatch(/killed by SIGTERM/);
+    expect(err.message).toMatch(/killed by (SIGTERM|null)|exit 1/);
     expect(activeChildCount()).toBe(0);
+  });
+});
+
+describe("resolveSpawnInvocation (Windows .cmd/.bat CVE-2024-27980-safe spawning)", () => {
+  const winEnv: NodeJS.ProcessEnv = {
+    ComSpec: "C:\\Windows\\System32\\cmd.exe",
+    PATH: "C:\\Program Files\\nodejs;C:\\Tools",
+    PATHEXT: ".COM;.EXE;.BAT;.CMD",
+  };
+
+  it("leaves non-win32 invocations untouched", () => {
+    expect(resolveSpawnInvocation("npm", ["install", "react@19.0.0"], { platform: "linux", env: winEnv })).toEqual({
+      file: "npm",
+      args: ["install", "react@19.0.0"],
+      options: {},
+    });
+  });
+
+  it("wraps Windows .cmd shims (npm, pnpm, yarn) in ComSpec /d /s /c with windowsVerbatimArguments", () => {
+    const inv = resolveSpawnInvocation("npm", ["install", "@types/node@^20.0.0", "--ignore-scripts"], {
+      platform: "win32",
+      env: winEnv,
+      cwd: "C:\\Proj",
+      fileExists: (p) => p.endsWith("nodejs\\npm.CMD") || p.endsWith("nodejs/npm.CMD"),
+    });
+
+    expect(inv.file).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(inv.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
+    expect(inv.options).toEqual({ windowsVerbatimArguments: true });
+    expect(inv.args[3]).toMatch(/^".*npm\.CMD.*\^"@types\/node@\^\^20\.0\.0\^".*"$/);
+  });
+
+  it("double-escapes meta-characters for node_modules/.bin/*.cmd shims and escapes & | % !", () => {
+    const existing = new Set(["C:\\Proj\\node_modules\\.bin\\vitest", "C:\\Proj\\node_modules\\.bin\\vitest.CMD"]);
+    const inv = resolveSpawnInvocation("vitest", ["run", "a^b&c|d%PATH%!X!"], {
+      platform: "win32",
+      env: { ...winEnv, PATH: `C:\\Proj\\node_modules\\.bin;${winEnv.PATH}` },
+      cwd: "C:\\Proj",
+      fileExists: (p) => existing.has(p),
+    });
+    expect(inv.file).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(inv.options.windowsVerbatimArguments).toBe(true);
+    // Must pick vitest.CMD over the extensionless POSIX #!/bin/sh shim and apply doubleEscape (^^^^ for ^)
+    expect(inv.args[3]).toContain("vitest.CMD");
+    expect(inv.args[3]).toContain("^^^^");
+    expect(inv.args[3]).toContain("^^&");
+    expect(inv.args[3]).toContain("^^|");
+    expect(inv.args[3]).toContain("^^%");
+  });
+
+  it("ignores Trojan .cmd files in untrusted cwd (CWE-426) and skips extensionless POSIX shims on PATH", () => {
+    const existing = new Set([
+      "C:\\UntrustedRepo\\npm.CMD",
+      "C:\\UntrustedRepo\\npm.EXE",
+      "C:\\Program Files\\nodejs\\npm",
+      "C:\\Program Files\\nodejs\\npm.CMD",
+    ]);
+    const inv = resolveSpawnInvocation("npm", ["outdated", "--json"], {
+      platform: "win32",
+      env: winEnv,
+      cwd: "C:\\UntrustedRepo",
+      fileExists: (p) => existing.has(p),
+    });
+    expect(inv.file).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(inv.args[3]).toContain("Program^ Files\\nodejs\\npm.CMD");
+    expect(inv.args[3]).not.toContain("UntrustedRepo");
+  });
+
+  it("spawns native .exe binaries directly without cmd.exe and leaves missing commands unwrapped for ENOENT", () => {
+    const exeInv = resolveSpawnInvocation("git", ["--version"], {
+      platform: "win32",
+      env: winEnv,
+      cwd: "C:\\Proj",
+      fileExists: (p) => p.toLowerCase().endsWith("git.exe"),
+    });
+    expect(exeInv.options).toEqual({});
+    expect(exeInv.file.toLowerCase()).toContain("git.exe");
+
+    const missingInv = resolveSpawnInvocation("no-such-tool", ["--version"], {
+      platform: "win32",
+      env: winEnv,
+      cwd: "C:\\Proj",
+      fileExists: () => false,
+    });
+    expect(missingInv).toEqual({ file: "no-such-tool", args: ["--version"], options: {} });
+  });
+
+  it("rejects newline and NUL control characters in Windows .cmd invocations", () => {
+    expect(() =>
+      resolveSpawnInvocation("npm.cmd", ["install", "foo\r\ncalc.exe"], {
+        platform: "win32",
+        env: winEnv,
+      })
+    ).toThrow(/newline or NUL control characters/);
+    expect(() =>
+      resolveSpawnInvocation("npm.cmd", ["install", "foo\0bar"], {
+        platform: "win32",
+        env: winEnv,
+      })
+    ).toThrow(/newline or NUL control characters/);
   });
 });

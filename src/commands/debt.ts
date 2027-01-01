@@ -106,7 +106,7 @@ Examples:
             chalk.green(
               excluded.length
                 ? "\n  ✔ No upgrade debt outside your excluded packages.\n"
-                : "\n  ✔ No upgrade debt — all dependencies current.\n"
+                : "\n  ✔ No upgrade debt - all dependencies current.\n"
             )
           );
           printExcluded();
@@ -213,7 +213,7 @@ Examples:
 
         console.log(chalk.gray("  Next steps:"));
         if (patchEntries.length > 0)
-          console.log(chalk.gray(`    upshift upgrade --all-patch       # quick wins — ${fmtHours(patchHours)}`));
+          console.log(chalk.gray(`    upshift upgrade --all-patch       # quick wins - ${fmtHours(patchHours)}`));
         if (majorEntries.some((e) => e.hasCodemod))
           console.log(chalk.gray(`    upshift migrate <pkg>             # guided major upgrade with codemod`));
         console.log(chalk.gray(`    upshift plan                       # dependency-ordered upgrade plan`));

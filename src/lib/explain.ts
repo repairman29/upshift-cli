@@ -4,8 +4,8 @@ import { existsSync, readFileSync, readdirSync, Dirent } from "fs";
 import path from "path";
 import semver from "semver";
 import { runCommand } from "./exec.js";
-import { consumeCredit } from "./credits.js";
 import {
+  type AIProviderOverrides,
   classifyAIProviderError,
   completeAI,
   formatAIProviderError,
@@ -16,6 +16,9 @@ import { detectEcosystem } from "./ecosystem.js";
 import { fetchWithRetry, fetchWithTimeout } from "./http.js";
 import { findDeclaredPythonVersion } from "./python-manifest.js";
 
+export const RUST_UNSUPPORTED_MESSAGE =
+  "Rust (Cargo.toml) is currently supported for 'upshift scan' only; Cargo upgrade/explain is not yet implemented.";
+
 export type ExplainOptions = {
   cwd: string;
   packageName: string;
@@ -25,6 +28,8 @@ export type ExplainOptions = {
   risk?: boolean;
   changelog?: boolean;
   ai?: boolean;
+  provider?: string;
+  model?: string;
 };
 
 export type RiskLevel = "low" | "medium" | "high";
@@ -39,6 +44,9 @@ export type RiskAssessment = {
 
 export async function runExplain(options: ExplainOptions): Promise<void> {
   const ecosystem = detectEcosystem(options.cwd);
+  if (ecosystem === "rust") {
+    throw Object.assign(new Error(RUST_UNSUPPORTED_MESSAGE), { code: "UNSUPPORTED_ECOSYSTEM" });
+  }
   if (ecosystem === "python") {
     await runExplainPython(options);
     return;
@@ -75,7 +83,14 @@ export async function runExplain(options: ExplainOptions): Promise<void> {
     // AI analysis (when --ai)
     let aiAnalysis: string | null = null;
     if (options.ai) {
-      aiAnalysis = await getAIAnalysis(options.packageName, currentVersion, targetVersion, changelog);
+      aiAnalysis = await getAIAnalysis(
+        options.packageName,
+        currentVersion,
+        targetVersion,
+        changelog,
+        { provider: options.provider, model: options.model },
+        Boolean(options.json)
+      );
     }
 
     spinner.succeed(options.ai ? "AI analysis ready" : "Explanation ready");
@@ -251,7 +266,7 @@ async function runExplainPython(options: ExplainOptions): Promise<void> {
         // pip not installed
       }
     }
-    // Fall back to the manifest whenever pip did not know the package — not only when pip is
+    // Fall back to the manifest whenever pip did not know the package - not only when pip is
     // missing. `pip show` exits 1 for a package outside the active env (the usual CI case).
     if (!currentVersion) {
       currentVersion = findDeclaredPythonVersion(options.cwd, options.packageName);
@@ -289,7 +304,9 @@ async function runExplainPython(options: ExplainOptions): Promise<void> {
         options.packageName,
         currentVersion ?? undefined,
         targetVersion ?? "unknown",
-        changelog
+        changelog,
+        { provider: options.provider, model: options.model },
+        Boolean(options.json)
       );
     }
 
@@ -394,7 +411,9 @@ async function runExplainRuby(options: ExplainOptions): Promise<void> {
         options.packageName,
         currentVersion ?? undefined,
         targetVersion ?? "unknown",
-        changelog
+        changelog,
+        { provider: options.provider, model: options.model },
+        Boolean(options.json)
       );
     }
 
@@ -494,7 +513,9 @@ async function runExplainGo(options: ExplainOptions): Promise<void> {
         options.packageName,
         currentVersion ?? undefined,
         targetVersion ?? "unknown",
-        changelog
+        changelog,
+        { provider: options.provider, model: options.model },
+        Boolean(options.json)
       );
     }
 
@@ -638,28 +659,54 @@ async function getWeeklyDownloads(packageName: string): Promise<number | null> {
   }
 }
 
-async function hasKnownVulnerabilities(cwd: string, packageName: string, _version: string): Promise<boolean> {
-  try {
-    const result = await runCommand("npm", ["audit", "--json", "--package-lock-only"], cwd, [0, 1]);
-    if (!result.stdout.trim()) return false;
-    const audit = JSON.parse(result.stdout) as {
-      vulnerabilities?: Record<string, unknown>;
-    };
-    return Boolean(audit.vulnerabilities?.[packageName]);
-  } catch {
-    return false;
-  }
+export type AuditMemo = Map<string, Promise<Set<string>>>;
+
+export function createAuditMemo(): AuditMemo {
+  return new Map();
+}
+
+async function getAuditVulnerablePackages(cwd: string, auditCache?: AuditMemo): Promise<Set<string>> {
+  const key = path.resolve(cwd);
+  const cached = auditCache?.get(key);
+  if (cached) return cached;
+
+  const task = (async (): Promise<Set<string>> => {
+    try {
+      const result = await runCommand("npm", ["audit", "--json", "--package-lock-only"], cwd, [0, 1]);
+      if (!result.stdout.trim()) return new Set();
+      const audit = JSON.parse(result.stdout) as {
+        vulnerabilities?: Record<string, unknown>;
+      };
+      return new Set(Object.keys(audit.vulnerabilities ?? {}));
+    } catch {
+      return new Set();
+    }
+  })();
+
+  auditCache?.set(key, task);
+  return task;
+}
+
+async function hasKnownVulnerabilities(
+  cwd: string,
+  packageName: string,
+  _version: string,
+  auditCache?: AuditMemo
+): Promise<boolean> {
+  const vulns = await getAuditVulnerablePackages(cwd, auditCache);
+  return vulns.has(packageName);
 }
 
 export async function assessRisk(
   cwd: string,
   packageName: string,
   fromVersion: string | undefined,
-  toVersion: string
+  toVersion: string,
+  opts?: { auditCache?: AuditMemo }
 ): Promise<RiskAssessment> {
   const majorDelta = getMajorDelta(fromVersion, toVersion);
   const downloads = await getWeeklyDownloads(packageName);
-  const hasVulns = await hasKnownVulnerabilities(cwd, packageName, toVersion);
+  const hasVulns = await hasKnownVulnerabilities(cwd, packageName, toVersion, opts?.auditCache);
 
   const reasons: string[] = [];
   let level: RiskLevel = "low";
@@ -745,9 +792,11 @@ async function getAIAnalysis(
   packageName: string,
   fromVersion: string | undefined,
   toVersion: string,
-  changelog: string | null
+  changelog: string | null,
+  overrides: AIProviderOverrides = {},
+  strictJson = false
 ): Promise<string> {
-  return getAIAnalysisEcosystem("node", packageName, fromVersion, toVersion, changelog);
+  return getAIAnalysisEcosystem("node", packageName, fromVersion, toVersion, changelog, overrides, strictJson);
 }
 
 /** AI analysis for any ecosystem (Python/Ruby/Go/Node). */
@@ -756,16 +805,24 @@ async function getAIAnalysisEcosystem(
   packageName: string,
   fromVersion: string | undefined,
   toVersion: string,
-  changelog: string | null
+  changelog: string | null,
+  overrides: AIProviderOverrides = {},
+  strictJson = false
 ): Promise<string> {
-  const provider = resolveAIProvider();
-  if (!provider) {
-    return chalk.yellow(formatMissingAIMessage("analysis"));
+  let provider;
+  try {
+    provider = resolveAIProvider(process.env, overrides);
+  } catch (err) {
+    if (strictJson) {
+      throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { code: "AI_NOT_CONFIGURED" });
+    }
+    return chalk.red(err instanceof Error ? err.message : String(err));
   }
-
-  // Only Upshift's optional Hosted AI backend is metered; BYOK & local models are free & unmetered.
-  if (provider.metered) {
-    await consumeCredit("explain", 1);
+  if (!provider) {
+    if (strictJson) {
+      throw Object.assign(new Error(formatMissingAIMessage("analysis")), { code: "AI_NOT_CONFIGURED" });
+    }
+    return chalk.yellow(formatMissingAIMessage("analysis"));
   }
 
   const labels: Record<string, string> = {
@@ -814,11 +871,18 @@ Upgrade command: ${upgradeCmd}`;
       temperature: 0.3,
     });
     if (!content) {
+      if (strictJson) {
+        throw Object.assign(new Error("AI returned empty response. Try again."), { code: "AI_BAD_RESPONSE" });
+      }
       return chalk.yellow("AI returned empty response. Try again.");
     }
     return content;
   } catch (error) {
+    if ((error as { code?: string })?.code === "AI_BAD_RESPONSE") throw error;
     const msg = formatAIProviderError(provider, error);
+    if (strictJson) {
+      throw Object.assign(new Error(msg), { code: "AI_PROVIDER_ERROR" });
+    }
     // Configuration problems the user must fix are red; transient ones (rate limit, network) yellow.
     const kind = classifyAIProviderError(error);
     return kind === "auth" || kind === "forbidden" || kind === "quota" || kind === "model"

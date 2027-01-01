@@ -14,7 +14,7 @@ import {
   type OutdatedPackage,
 } from "./package-manager.js";
 import { loadConfig, parseTestCommand } from "./config.js";
-import { assessRisk } from "./explain.js";
+import { assessRisk, RUST_UNSUPPORTED_MESSAGE, type AuditMemo } from "./explain.js";
 import { getBackupFileList, tryRollback } from "./upgrade.js";
 import { backupDrift, createManifestBackup } from "./backup.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns, type ExcludedPackage } from "./exclude.js";
@@ -33,6 +33,7 @@ export type BatchUpgradeOptions = {
   dryRun?: boolean;
   yes?: boolean;
   skipTests?: boolean;
+  ignoreScripts?: boolean;
   /** Node only (npm/yarn/pnpm/bun): install + test each package on its own; a failure rolls back only that package. */
   isolate?: boolean;
   /** Write a machine-readable JSON report of the run to this path. */
@@ -96,6 +97,9 @@ export type UpgradeCandidate = {
 
 export async function runBatchUpgrade(options: BatchUpgradeOptions): Promise<BatchReport> {
   const ecosystem = detectEcosystem(options.cwd);
+  if (ecosystem === "rust") {
+    throw new Error(RUST_UNSUPPORTED_MESSAGE);
+  }
   if (options.isolate && (ecosystem === "python" || ecosystem === "ruby" || ecosystem === "go")) {
     process.stdout.write(
       chalk.yellow(`--isolate is only supported for npm, yarn and pnpm; ignoring it for ${ecosystem}.\n`)
@@ -138,8 +142,9 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
     if (blockRisk && blockRisk.length > 0) {
       const before = candidates.length;
       const allowed: UpgradeCandidate[] = [];
+      const auditCache: AuditMemo = new Map();
       for (const pkg of candidates) {
-        const risk = await assessRisk(options.cwd, pkg.name, pkg.current, pkg.target);
+        const risk = await assessRisk(options.cwd, pkg.name, pkg.current, pkg.target, { auditCache });
         if (risk.level === "low" || !blockRisk.includes(risk.level as "high" | "medium")) allowed.push(pkg);
       }
       candidates = allowed;
@@ -181,7 +186,13 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
       for (const pkg of candidates) {
         const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
         try {
-          await installPackage(options.cwd, pkg.name, pkg.target, packageManager);
+          await installPackage(
+            options.cwd,
+            pkg.name,
+            pkg.target,
+            packageManager,
+            options.ignoreScripts ? { ignoreScripts: true } : undefined
+          );
           pkgSpinner.succeed(`${pkg.name} ${pkg.current} → ${pkg.target}`);
           report.upgraded.push(toEntry(pkg));
         } catch (error) {
@@ -205,7 +216,7 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
           testSpinner.stop();
           report.tests = "failed";
           process.stdout.write(chalk.red("Tests failed after the batch upgrade.\n"));
-          report.rolledBack = await tryRollback(options.cwd, packageManager, backupDir);
+          report.rolledBack = await tryRollback(options.cwd, packageManager, backupDir, options.ignoreScripts);
           if (report.rolledBack) {
             process.stdout.write(
               chalk.green("Rolled back to the previous state (package.json and lockfile restored).\n")
@@ -261,7 +272,7 @@ async function upgradeIsolated(
     const snapshot = snapshotFiles(files);
     const peersBefore = new Set(lockfilePeerConflicts(files).map(formatPeerConflict));
     const revert = async (): Promise<boolean> => {
-      const ok = await restoreSnapshot(options.cwd, packageManager, files, snapshot);
+      const ok = await restoreSnapshot(options.cwd, packageManager, files, snapshot, options.ignoreScripts);
       if (!ok) {
         process.stdout.write(
           chalk.red(`  Restoring the tree after ${pkg.name} failed; run \`upshift rollback\` to recover.\n`)
@@ -279,7 +290,13 @@ async function upgradeIsolated(
 
     const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
     try {
-      await installPackage(options.cwd, pkg.name, pkg.target, packageManager);
+      await installPackage(
+        options.cwd,
+        pkg.name,
+        pkg.target,
+        packageManager,
+        options.ignoreScripts ? { ignoreScripts: true } : undefined
+      );
     } catch (error) {
       const peer = toPeerConflictError(error, { packageManager, packageName: pkg.name, targetVersion: pkg.target });
       const stage = peer ? "peer" : "install";
@@ -337,7 +354,8 @@ export async function restoreSnapshot(
   cwd: string,
   packageManager: PackageManager,
   files: string[],
-  snapshot: (Buffer | null)[]
+  snapshot: (Buffer | null)[],
+  ignoreScripts?: boolean
 ): Promise<boolean> {
   const putBack = () =>
     files.forEach((file, i) => {
@@ -348,7 +366,7 @@ export async function restoreSnapshot(
     });
   putBack();
   try {
-    await reinstallDependencies(cwd, packageManager);
+    await reinstallDependencies(cwd, packageManager, ignoreScripts ? { ignoreScripts: true } : undefined);
     return true;
   } catch {
     return false;
@@ -378,7 +396,7 @@ type EcosystemAdapter = {
   outdated: (cwd: string) => Promise<OutdatedPackage[]>;
   upgrade: (cwd: string, name: string, version: string) => Promise<void>;
   backup: (cwd: string) => string;
-  rollback: (cwd: string, backupDir: string) => unknown;
+  rollback: (cwd: string, backupDir: string) => Promise<void>;
   testCommand: (cwd: string) => string[] | null | Promise<string[] | null>;
 };
 
@@ -478,7 +496,7 @@ async function runBatchUpgradeEcosystem(
           report.tests = "passed";
         } catch {
           testSpinner.fail("Tests failed - rolling back all upgrades");
-          adapter.rollback(options.cwd, backupDir);
+          await adapter.rollback(options.cwd, backupDir);
           report.tests = "failed";
           report.rolledBack = true;
           report.upgraded = [];

@@ -35,6 +35,7 @@ describe("createManifestBackup / restoreBackupFiles", () => {
       path.join(cwd, "package.json"),
       path.join(cwd, "package-lock.json"),
     ]);
+    expect(read(path.join(cwd, ".upshift", ".gitignore"))).toBe("*\n");
     expect(manifest.entries).toEqual([
       { path: "package.json", stored: "package.json" },
       { path: "package-lock.json", stored: "package-lock.json" },

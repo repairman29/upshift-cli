@@ -8,22 +8,25 @@ Current status and results: [RELEASE_CANDIDATE.md](../RELEASE_CANDIDATE.md).
 
 ## 1. Before the release PR
 
-- [ ] `main` is green: CI's lint + unit tests (Node 22 and 24) and the installed-CLI check on Node 20.17.
+- [ ] `main` is green in GitHub Actions CI (`ubuntu-latest` on Node 22, Node 24, and the installed-CLI check on Node 20.17.0).
 - [ ] Locally, on a clean checkout of `main`:
 
   ```bash
   npm ci
   npm run lint          # 0 errors
-  npx tsc --noEmit -p .
+  npm run typecheck     # 0 errors
   npm run format:check
-  npm run test:unit
+  npm test
   npm run build
+  npm run audit:tarball # 0 findings
+  node tests/replay-lab/run.mjs
   ```
 
 - [ ] Every user-facing change since 0.5.9 is in the `## 0.6.0` section of `CHANGELOG.md`.
-- [ ] `npm run audit:tarball` (after the build) reports 0 findings. `npm pack` and `npm publish` also run it.
-- [ ] README examples still match the CLI. `src/docs.test.ts` fails on unknown commands or flags in any `upshift …` example and on broken links.
-- [ ] The weekly dogfood run ([`upshift-weekly-upgrade.yml`](../.github/workflows/upshift-weekly-upgrade.yml), `workflow_dispatch`) behaves as expected. It builds the CLI from the checkout and runs `upshift upgrade --all-minor --isolate`, so it always exercises the code on `main`.
+- [ ] `npm run audit:tarball` (after the build) reports 0 findings. `npm pack` and `npm publish` also run it via `prepack`.
+- [ ] README examples match the CLI (`src/docs.test.ts` fails on unknown commands or flags, broken links, or dead legacy SaaS links).
+- [ ] GitHub Actions CI (`ubuntu-latest` across Node 20.17, 22, and 24) is green; macOS (`Darwin arm64`) and Windows 11 (`win32 x64`, Node 24.4) were verified via dedicated unit tests and live tarball smoke runs.
+- [ ] The weekly dogfood run ([`upshift-weekly-upgrade.yml`](../.github/workflows/upshift-weekly-upgrade.yml), `workflow_dispatch`) behaves as expected.
 
 ### Rehearsal results (2026-12-31, commit `9e87ed7`)
 

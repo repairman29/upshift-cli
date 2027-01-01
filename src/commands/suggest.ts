@@ -29,8 +29,9 @@ export function suggestCommand(): Command {
       `
 Patterns from --exclude add to .upshiftrc.json "exclude" / "ignore" (names or globs; "*" also matches "/").
 
-Network: looks up community confidence by sending each suggested package's name and versions to
-upshiftai.dev (or UPSHIFT_API_URL). --json skips that lookup. Details: docs/PRIVACY_AND_TELEMETRY.md.
+Network: telemetry and remote confidence queries are off by default. Only when both UPSHIFT_TELEMETRY=1
+(or "telemetry": true in .upshiftrc.json) and UPSHIFT_API_URL are set does non-JSON output query
+UPSHIFT_API_URL/api/confidence. Details: docs/PRIVACY_AND_TELEMETRY.md.
 
 Examples:
   upshift suggest                                       # the 5 safest upgrades

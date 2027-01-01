@@ -39,4 +39,4 @@ Templates for major framework/library upgrades. Used by `upshift upgrade` and `u
 - **Apply template:** `upshift migrate react` or `upshift migrate next --template next-13-14` or `upshift migrate @angular/core --template angular-16-17`
 - **Custom template:** `upshift migrate <package> --template-file path/to/my-migration.json` - load a JSON file with the same schema (package, steps, from, to, description, links). Path is relative to `--cwd` or absolute.
 - **Dry run:** `upshift migrate react --dry-run` to see what would be changed without modifying files
-- `upshift explain <pkg> --ai` is **most capable on Node**; Python/Ruby/Go may have scan-oriented or lighter explain paths (1 credit when AI runs). Templates align with **Node** packages unless noted.
+- `upshift explain <pkg> --ai` is **most capable on Node**; Python/Ruby/Go have lighter explain paths (free with BYOK or local models). Templates align with **Node** packages unless noted.

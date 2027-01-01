@@ -1,20 +1,20 @@
 /**
- * Anonymous upgrade-outcome telemetry: opt-out policy and a safe sender.
+ * Strict opt-in telemetry policy and bounded sender.
  *
- * The only telemetry Upshift sends is the "confidence signal" posted after
- * `upshift upgrade`: package name, from/to version, outcome, and whether tests
- * passed. See docs/PRIVACY_AND_TELEMETRY.md.
+ * Telemetry is OFF by default (`false`). Upshift makes zero telemetry or remote
+ * confidence requests unless ALL of the following hold:
+ *  1. The user explicitly opts in via `UPSHIFT_TELEMETRY=1` / `"true"` OR
+ *     `"telemetry": true` in `.upshiftrc.json` / `.upshiftrc` / `upshift.config.json`.
+ *  2. `UPSHIFT_API_URL` is explicitly configured to a valid http(s) URL.
+ *  3. `DO_NOT_TRACK`, `UPSHIFT_NO_TELEMETRY`, and `CI` are NOT set.
+ *  4. The project's `package.json` does NOT have `"private": true`.
+ *  5. The package is NOT a scoped package (`@scope/*`) in a project configured
+ *     with a custom registry.
  *
  * Guarantees enforced here:
- *  - Opt-out: DO_NOT_TRACK, UPSHIFT_NO_TELEMETRY, UPSHIFT_TELEMETRY=0, or
- *    `"telemetry": false` in the project's Upshift config file means no request
- *    is made at all.
+ *  - Default-off: without explicit opt-in + `UPSHIFT_API_URL`, zero calls leave the machine.
  *  - Bounded: every telemetry request is aborted after TELEMETRY_TIMEOUT_MS.
  *  - Non-fatal: telemetry never throws or rejects.
- *
- * NOTE: this module must call `globalThis.fetch`, never the bare `fetch`
- * identifier. The production bundle (tsup.config.ts) injects `guardedFetch` in
- * place of the bare `fetch` global, so a bare call here would recurse.
  */
 import { existsSync, readFileSync } from "fs";
 import path from "path";
@@ -22,59 +22,189 @@ import path from "path";
 /** Hard ceiling on how long a telemetry request may take. */
 export const TELEMETRY_TIMEOUT_MS = 1500;
 
-/** Path of the upgrade-outcome endpoint on the Upshift API. */
+/** Path of the upgrade-outcome endpoint on a self-hosted Upshift API. */
 export const TELEMETRY_PATH = "/api/confidence/signal";
 
 /** Same file names (and order) as src/lib/config.ts. */
 const CONFIG_FILES = [".upshiftrc.json", ".upshiftrc", "upshift.config.json"];
 
+const PUBLIC_REGISTRY_HOSTS = new Set(["registry.npmjs.org", "registry.yarnpkg.com"]);
+
 type Env = Record<string, string | undefined>;
 
-/** DO_NOT_TRACK convention: any non-empty value except 0/false/no/off opts out. */
-function isOptOutValue(raw: string | undefined): boolean {
+/** DO_NOT_TRACK / CI convention: any non-empty value except 0/false/no/off is truthy. */
+function isTruthyFlag(raw: string | undefined): boolean {
   if (raw == null) return false;
   const v = raw.trim().toLowerCase();
   if (v === "") return false;
   return !["0", "false", "no", "off"].includes(v);
 }
 
-function isFalseValue(raw: string | undefined): boolean {
+function isExplicitOptIn(raw: string | undefined): boolean {
+  if (raw == null) return false;
+  const v = raw.trim().toLowerCase();
+  return v === "1" || v === "true";
+}
+
+function isExplicitOptOut(raw: string | undefined): boolean {
   if (raw == null) return false;
   return ["0", "false", "no", "off"].includes(raw.trim().toLowerCase());
 }
 
-function configDisablesTelemetry(cwd: string): boolean {
+function readConfigTelemetry(cwd: string): boolean | undefined {
   for (const filename of CONFIG_FILES) {
     const file = path.join(cwd, filename);
     if (!existsSync(file)) continue;
     try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as { telemetry?: unknown };
-      return parsed?.telemetry === false;
+      const parsed = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as {
+        telemetry?: unknown;
+      };
+      if (typeof parsed?.telemetry === "boolean") return parsed.telemetry;
     } catch {
       // Unreadable/invalid config: fall through to the next candidate.
     }
   }
+  return undefined;
+}
+
+function isValidHttpUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isCustomRegistryUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return !PUBLIC_REGISTRY_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function isPrivateProject(cwd: string): boolean {
+  const pkgPath = path.join(cwd, "package.json");
+  if (!existsSync(pkgPath)) return false;
+  try {
+    const parsed = JSON.parse(readFileSync(pkgPath, "utf8").replace(/^\uFEFF/, "")) as {
+      private?: unknown;
+    };
+    return parsed?.private === true;
+  } catch {
+    return false;
+  }
+}
+
+/** True when the project or environment configures a non-public npm/Yarn registry. */
+export function hasCustomRegistry(cwd: string, env: Env = process.env): boolean {
+  if (isCustomRegistryUrl(env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY)) return true;
+
+  // Check .upshiftrc.json registry.url
+  for (const filename of CONFIG_FILES) {
+    const file = path.join(cwd, filename);
+    if (!existsSync(file)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as {
+        registry?: { url?: unknown };
+      };
+      if (typeof parsed?.registry?.url === "string" && isCustomRegistryUrl(parsed.registry.url)) {
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Check package.json publishConfig.registry
+  const pkgPath = path.join(cwd, "package.json");
+  if (existsSync(pkgPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(pkgPath, "utf8").replace(/^\uFEFF/, "")) as {
+        publishConfig?: { registry?: unknown };
+      };
+      if (typeof parsed?.publishConfig?.registry === "string" && isCustomRegistryUrl(parsed.publishConfig.registry)) {
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Check .npmrc (registry=... or @scope:registry=...)
+  const npmrcPath = path.join(cwd, ".npmrc");
+  if (existsSync(npmrcPath)) {
+    try {
+      const text = readFileSync(npmrcPath, "utf8");
+      for (const m of text.matchAll(/^\s*(?:@[\w.-]+:)?registry\s*=\s*["']?(https?:\/\/[^"'\s#;]+)/gim)) {
+        if (isCustomRegistryUrl(m[1])) return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Check .yarnrc.yml (npmRegistryServer:)
+  const yarnrcPath = path.join(cwd, ".yarnrc.yml");
+  if (existsSync(yarnrcPath)) {
+    try {
+      const text = readFileSync(yarnrcPath, "utf8");
+      for (const m of text.matchAll(/npmRegistryServer:\s*["']?(https?:\/\/[^"'\s#]+)/gim)) {
+        if (isCustomRegistryUrl(m[1])) return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   return false;
 }
 
 /**
  * Returns why telemetry is disabled, or null if it is enabled.
- * Checked on every send, so changes to the environment take effect immediately.
+ * Telemetry is OFF by default (`"default_off"`).
  */
-export function telemetryDisabledReason(env: Env = process.env, cwd: string = process.cwd()): string | null {
-  if (isOptOutValue(env.DO_NOT_TRACK)) return "DO_NOT_TRACK";
-  if (isOptOutValue(env.UPSHIFT_NO_TELEMETRY)) return "UPSHIFT_NO_TELEMETRY";
-  if (isFalseValue(env.UPSHIFT_TELEMETRY)) return "UPSHIFT_TELEMETRY";
+export function telemetryDisabledReason(
+  env: Env = process.env,
+  cwd: string = process.cwd(),
+  packageName?: string
+): string | null {
+  if (isTruthyFlag(env.DO_NOT_TRACK)) return "DO_NOT_TRACK";
+  if (isTruthyFlag(env.UPSHIFT_NO_TELEMETRY)) return "UPSHIFT_NO_TELEMETRY";
+  if (isTruthyFlag(env.CI)) return "CI";
+  if (isExplicitOptOut(env.UPSHIFT_TELEMETRY)) return "UPSHIFT_TELEMETRY";
+
+  let configTelemetry: boolean | undefined;
   try {
-    if (configDisablesTelemetry(cwd)) return "config";
+    configTelemetry = readConfigTelemetry(cwd);
   } catch {
-    // Never let config probing break a run.
+    configTelemetry = undefined;
   }
+  if (configTelemetry === false) return "config";
+
+  const optedIn = isExplicitOptIn(env.UPSHIFT_TELEMETRY) || configTelemetry === true;
+  if (!optedIn) return "default_off";
+
+  if (!isValidHttpUrl(env.UPSHIFT_API_URL)) return "missing_api_url";
+
+  try {
+    if (isPrivateProject(cwd)) return "private_package";
+    if (packageName?.startsWith("@") && hasCustomRegistry(cwd, env)) {
+      return "scoped_custom_registry";
+    }
+  } catch {
+    // Never let file probing break a run.
+  }
+
   return null;
 }
 
-export function isTelemetryEnabled(env: Env = process.env, cwd: string = process.cwd()): boolean {
-  return telemetryDisabledReason(env, cwd) === null;
+export function isTelemetryEnabled(env: Env = process.env, cwd: string = process.cwd(), packageName?: string): boolean {
+  return telemetryDisabledReason(env, cwd, packageName) === null;
 }
 
 function requestUrl(input: RequestInfo | URL): string {
@@ -101,12 +231,24 @@ function noopResponse(status: number): Response {
   return new Response(null, { status });
 }
 
+export type TelemetryRequestContext = {
+  env?: Env;
+  cwd?: string;
+  packageName?: string;
+};
+
 /**
- * Send a telemetry request with opt-out, timeout and error handling applied.
+ * Send a telemetry request with opt-in, timeout and error handling applied.
  * Resolves (never rejects) once the request finishes, fails, or times out.
  */
-export async function sendTelemetryRequest(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  if (!isTelemetryEnabled()) return noopResponse(204);
+export async function sendTelemetryRequest(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  ctx: TelemetryRequestContext = {}
+): Promise<Response> {
+  const env = ctx.env ?? process.env;
+  const cwd = ctx.cwd ?? process.cwd();
+  if (!isTelemetryEnabled(env, cwd, ctx.packageName)) return noopResponse(204);
   try {
     const timeout = AbortSignal.timeout(TELEMETRY_TIMEOUT_MS);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
@@ -117,29 +259,40 @@ export async function sendTelemetryRequest(input: RequestInfo | URL, init: Reque
   }
 }
 
-/** Convenience wrapper: POST a JSON payload to `${apiBase}/api/confidence/signal`. */
-export async function sendTelemetry(apiBase: string, payload: unknown, token?: string): Promise<void> {
+/** Convenience wrapper: POST a JSON payload to `${apiBase}/api/confidence/signal` when opted in. */
+export async function sendTelemetry(
+  apiBase: string,
+  payload: unknown,
+  ctxOrToken?: TelemetryRequestContext | string
+): Promise<void> {
+  const ctx: TelemetryRequestContext = typeof ctxOrToken === "string" || ctxOrToken === undefined ? {} : ctxOrToken;
+  const pkgName =
+    ctx.packageName ??
+    (payload && typeof payload === "object" && typeof (payload as { package?: unknown }).package === "string"
+      ? (payload as { package: string }).package
+      : undefined);
+
+  const env = ctx.env ?? process.env;
+  const cwd = ctx.cwd ?? process.cwd();
+  if (!apiBase || !isTelemetryEnabled(env, cwd, pkgName)) return;
+
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  if (typeof ctxOrToken === "string" && ctxOrToken) {
+    headers["Authorization"] = `Bearer ${ctxOrToken}`;
+  }
   let body: string;
   try {
     body = JSON.stringify(payload);
   } catch {
     return;
   }
-  await sendTelemetryRequest(`${apiBase.replace(/\/+$/, "")}${TELEMETRY_PATH}`, {
-    method: "POST",
-    headers,
-    body,
-  });
-}
-
-/**
- * Drop-in replacement for `fetch`. Telemetry requests go through
- * `sendTelemetryRequest`; every other request is passed to the real fetch
- * untouched. Injected for the bare `fetch` global by tsup.config.ts.
- */
-export function guardedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  if (isTelemetryRequest(input, init)) return sendTelemetryRequest(input, init);
-  return globalThis.fetch(input, init);
+  await sendTelemetryRequest(
+    `${apiBase.replace(/\/+$/, "")}${TELEMETRY_PATH}`,
+    {
+      method: "POST",
+      headers,
+      body,
+    },
+    { env, cwd, packageName: pkgName }
+  );
 }

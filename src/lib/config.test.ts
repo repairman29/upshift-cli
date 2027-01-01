@@ -66,7 +66,6 @@ describe("loadConfig", () => {
     writeConfig({ ai: { autoEnable: true }, scan: { minSeverity: "high" } });
     const config = loadConfig(TMP);
     expect(config.ai?.autoEnable).toBe(true);
-    expect(config.ai?.maxCredits).toBe(50); // default preserved
     expect(config.scan?.minSeverity).toBe("high");
     expect(config.scan?.exclude).toEqual([]); // default preserved
   });
@@ -74,7 +73,7 @@ describe("loadConfig", () => {
   it("caches config after first load", () => {
     writeConfig({ defaultMode: "patch" });
     const first = loadConfig(TMP);
-    // Overwrite the file — cache should ignore it
+    // Overwrite the file - cache should ignore it
     writeConfig({ defaultMode: "all" });
     const second = loadConfig(TMP);
     expect(first).toBe(second); // same object reference
@@ -240,9 +239,10 @@ describe("createConfigTemplate", () => {
     expect(() => JSON.parse(tpl)).not.toThrow();
   });
 
-  it("includes $schema field", () => {
+  it("omits dead $schema URL and sets telemetry: false by default", () => {
     const parsed = JSON.parse(createConfigTemplate());
-    expect(parsed.$schema).toContain("upshiftai.dev");
+    expect(parsed.$schema).toBeUndefined();
+    expect(parsed.telemetry).toBe(false);
   });
 });
 
@@ -287,7 +287,7 @@ describe("loadConfig hardening (malformed / mistyped config)", () => {
       ignore: "lodash",
       autoConfirm: "yes",
       testCommand: 42,
-      ai: { maxCredits: -1, autoEnable: true },
+      ai: { autoEnable: "yes" },
       scan: "high",
       approval: { mode: "auto", requireFor: "major", webhookUrl: "https://example.com/hook" },
       upgradePolicy: { blockRisk: "high" },
@@ -300,7 +300,7 @@ describe("loadConfig hardening (malformed / mistyped config)", () => {
     expect(config.ignore).toEqual([]);
     expect(config.autoConfirm).toBe(false);
     expect(config.testCommand).toBeUndefined();
-    expect(config.ai).toEqual({ autoEnable: true, maxCredits: 50 });
+    expect(config.ai).toEqual({ autoEnable: false });
     expect(config.scan).toEqual({ exclude: [], minSeverity: "low" });
     expect(config.approval).toEqual({ mode: "prompt", requireFor: ["major"], webhookUrl: "https://example.com/hook" });
     expect(config.upgradePolicy?.blockRisk).toBeUndefined();
@@ -314,7 +314,7 @@ describe("loadConfig hardening (malformed / mistyped config)", () => {
       '"ignore"',
       '"autoConfirm"',
       '"testCommand"',
-      '"ai.maxCredits"',
+      '"ai.autoEnable"',
       '"scan"',
       '"approval.mode"',
       '"approval.requireFor"',

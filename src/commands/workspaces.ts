@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
+import path from "path";
 import {
   detectMonorepo,
   findWorkspaceRoot,
@@ -8,7 +9,7 @@ import {
   formatMonorepoSummary,
   type MonorepoInfo,
 } from "../lib/monorepo.js";
-import { getOutdatedPackages, detectPackageManager, type OutdatedPackage } from "../lib/package-manager.js";
+import { getOutdatedPackages, resolvePackageManager, type OutdatedPackage } from "../lib/package-manager.js";
 import { computeHealthScore, gradeFor, summarizeVulnerabilityCounts, type HealthScore } from "../lib/health-score.js";
 import { writeJson, writeJsonError } from "../lib/json-output.js";
 
@@ -113,18 +114,40 @@ export async function runWorkspacesScan(cwd: string, json: boolean): Promise<voi
   // Get all dependencies across workspaces
   const allDeps = getAllDependencies(monorepo);
 
-  // Scan for outdated at root level
-  const outdatedSpinner = ora({ text: "Scanning for outdated dependencies...", isSilent: json }).start();
+  // Scan for outdated dependencies across root AND every workspace package
+  const outdatedSpinner = ora({ text: "Scanning workspaces for outdated dependencies...", isSilent: json }).start();
 
-  let outdated: OutdatedPackage[] = [];
+  const seenOutdated = new Map<string, OutdatedPackage>();
+  const scanDirs = [
+    monorepo.root,
+    ...monorepo.workspaces
+      .map((ws) => ws.path)
+      .filter((wsPath) => path.resolve(wsPath) !== path.resolve(monorepo.root)),
+  ];
+
+  let pm: import("../lib/package-manager.js").PackageManager | undefined;
   try {
-    const pm = detectPackageManager(monorepo.root);
-    outdated = await getOutdatedPackages(monorepo.root, pm);
+    pm = resolvePackageManager(monorepo.root).pm;
   } catch {
-    // May fail if no root dependencies
+    pm = undefined;
   }
 
-  outdatedSpinner.succeed(`Found ${outdated.length} outdated packages`);
+  for (const dir of scanDirs) {
+    try {
+      const items = await getOutdatedPackages(dir, pm);
+      for (const item of items) {
+        const key = `${item.name}@${item.current}->${item.latest}`;
+        if (!seenOutdated.has(key)) {
+          seenOutdated.set(key, item);
+        }
+      }
+    } catch {
+      // A workspace with no dependencies or unreadable manifest should not abort the fleet summary
+    }
+  }
+  const outdated = [...seenOutdated.values()];
+
+  outdatedSpinner.succeed(`Found ${outdated.length} outdated packages across workspaces`);
 
   if (json) {
     writeJson(buildWorkspacesReport(monorepo, outdated));
@@ -177,9 +200,13 @@ export async function runWorkspacesScan(cwd: string, json: boolean): Promise<voi
     }
   }
 
-  console.log(chalk.bold("\n💡 Commands:\n"));
-  console.log(chalk.gray("  upshift upgrade --all-minor    Upgrade all workspaces (safe)"));
-  console.log(chalk.gray("  upshift scan --cwd <path>     Scan a specific workspace"));
+  const exampleWs =
+    monorepo.workspaces.length > 0
+      ? path.relative(monorepo.root, monorepo.workspaces[0].path).split(path.sep).join("/") || "<workspace-path>"
+      : "<workspace-path>";
+  console.log(chalk.bold("\nCommands (per workspace):\n"));
+  console.log(chalk.gray(`  upshift upgrade --all-minor --isolate --cwd ${exampleWs}   Upgrade one workspace safely`));
+  console.log(chalk.gray(`  upshift scan --cwd ${exampleWs}                            Scan a specific workspace`));
   console.log("");
 }
 
@@ -210,11 +237,11 @@ export async function runWorkspacesScore(cwd: string, json = false): Promise<voi
       writeJson(report);
       return;
     }
-    console.log(chalk.yellow("Not a monorepo — use `upshift radar --score` for single projects."));
+    console.log(chalk.yellow("Not a monorepo - use `upshift radar --score` for single projects."));
     return;
   }
 
-  if (!json) console.log(chalk.bold(`\n  Health Scores — ${monorepo.workspaces.length} workspaces\n`));
+  if (!json) console.log(chalk.bold(`\n  Health Scores - ${monorepo.workspaces.length} workspaces\n`));
 
   let totalScore = 0;
   let scoredCount = 0;
@@ -224,7 +251,7 @@ export async function runWorkspacesScore(cwd: string, json = false): Promise<voi
     try {
       const data = await runScanForSuggest(ws.path);
       if (!data) {
-        spinner.warn(`  ${ws.name} — skipped (no package data)`);
+        spinner.warn(`  ${ws.name} - skipped (no package data)`);
         report.workspaces.push({ name: ws.name, path: ws.path, status: "skipped", score: null, error: null });
         continue;
       }
@@ -248,7 +275,7 @@ export async function runWorkspacesScore(cwd: string, json = false): Promise<voi
         }
       }
     } catch (err) {
-      spinner.warn(`  ${ws.name} — error`);
+      spinner.warn(`  ${ws.name} - error`);
       report.workspaces.push({
         name: ws.name,
         path: ws.path,

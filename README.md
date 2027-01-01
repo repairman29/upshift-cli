@@ -5,198 +5,190 @@
 [![Node.js >=20.17](https://img.shields.io/node/v/upshift-cli.svg)](https://www.npmjs.com/package/upshift-cli)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
-**AI-powered dependency upgrades.** Stop reading changelogs. Let AI fix what breaks.
+**Test-gated dependency upgrades with byte-exact lockfile and peer-conflict rollback (`upshift upgrade --isolate`), cold-clone monorepo and Yarn Berry scanning, and optional BYOK or local AI migration help.**
 
-Version-bump PRs (from Dependabot, Renovate, or manual bumps) leave the hard work on you: breaking changes, failed tests, and risky rollbacks. Upshift is the **after-the-bump layer**: it **explains** what changed, **suggests code fixes**, runs **your tests**, and **rolls back** automatically when a test fails (rollback needs a test script; if you don't have one, the upgrade is reported as `unverified`, never as passed).
+Version-bump bots and interactive bump tools update `package.json`, then leave the breakage on your desk: peer-dependency conflicts, red test suites, and half-mutated lockfiles. Upshift sits right where upgrades actually fail:
 
-> **Dependabot hands you the chore list. Upshift helps you actually finish it.**
+1. **Test-gated single and isolated batch upgrades:** `upshift upgrade --all-minor --isolate` installs and tests one package at a time, keeps the upgrades whose tests pass, and reverts failing or peer-conflicting packages byte for byte (including deleting lockfiles created during a failed install). If no real test script ran, the outcome is reported as `unverified`, never as `passed`.
+2. **Cold-clone monorepo and Yarn 2+ (Berry) scanning:** `scan`, `debt`, `plan`, `suggest`, and `pr-description` resolve installed versions directly from `package-lock.json`, `pnpm-lock.yaml` (including `catalog:`), `yarn.lock` (Classic and Berry), and `bun.lock` without needing `node_modules` first.
+3. **Optional BYOK and local AI (100% free, Apache-2.0, zero SaaS lock-in):** `explain --ai`, `fix`, and `audit --ai` work directly with your own `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or a local server (`OLLAMA_HOST`, `OPENAI_BASE_URL`). Cloud BYOK sends zero local source code by default.
 
-Built by one person (hi, I'm [Jeff](https://github.com/repairman29)). If something's wrong, [open an issue](https://github.com/repairman29/upshift-cli/issues) and I'll see it.
+Built and maintained by [Jeff Adkins](https://github.com/repairman29). Found a bug or rough edge? [Open an issue](https://github.com/repairman29/upshift-cli/issues).
 
-## Guardrails first (not another autonomous coding agent)
+## How Upshift fits alongside Renovate, Dependabot, `taze`, and `npm-check-updates`
 
-Upshift is built for **review and safety**: run your existing test command, restore `package.json` + lockfile on failure, use `upshift fix --dry-run` before applying AI edits, and configure **human-in-the-loop** (prompts, or webhook approval) via `.upshiftrc.json`. Optional **confidence** hints and **opt-in** local outcome logging help you learn what breaks over time.
+Upshift complements existing dependency tools rather than replacing repository-wide bot fleets:
 
-## Hero stack (where we go deepest)
+| Tool | What it does well | What Upshift adds |
+|---|---|---|
+| **Renovate / Dependabot** | Opens automated version-bump PRs across GitHub orgs | Local and CI `--isolate` batch upgrades that drop only the single breaking package instead of failing the whole batch PR, plus `pr-description --from-report` |
+| **`taze` / `npm-check-updates`** | Fast interactive manifest range rewriting | Runs your test suite per package, catches npm peer-range violations before tests run, restores `package.json` and lockfiles byte for byte on failure, and distinguishes `passed` from `unverified` |
+| **Raw LLM chat** | General migration Q&A | Fetches the package's real release notes between your `from` and `to` versions, runs AST codemods (`ts-morph`) before regex/literal edits in one in-memory buffer, and supports `--rollback-on-fail` |
 
-- **Best-in-class path:** **npm, yarn, pnpm** on **Node**, especially **React / Next.js** upgrades, `explain`, `fix`, and [migration templates](migrations/README.md).
-- **Scan breadth:** **Python** (pip/poetry), **Ruby** (bundler), **Go** (modules) for `upshift scan`, reports, and Radar. Treat **AI fix / migrate** as **Node-first** unless noted otherwise.
+## Ecosystem support
 
-## Dependabot / Renovate and Upshift
-
-| They do | Upshift adds |
-|--------|----------------|
-| Open PRs with version bumps | **Plain-English** breaking-change analysis + optional **AI** deep dive |
-| You read changelogs | **`explain`** + **`fix`** suggest concrete code changes |
-| You handle test failures | **`upgrade`** runs **your** tests and **auto-rollback** |
-
-Upshift **complements** bots you already use; it does not replace org-wide PR automation.
+- **Deepest path (Node.js):** npm, Yarn Classic, Yarn Berry (2+), pnpm, and Bun for `scan`, `plan`, `suggest`, `debt`, `upgrade`, `upgrade --isolate`, `rollback`, `explain`, `fix`, and [migration templates](migrations/README.md).
+- **Multi-language scan and basic upgrade adapters:** Python (`requirements.txt`, `poetry`), Ruby (`Gemfile` / Bundler), and Go (`go.mod`) support `scan`, `explain`, and single/batch `upgrade` (`uv.lock` and Rust `Cargo.toml` are currently scan-only).
 
 ## Install
 
-> **Requires Node.js 20.17 or newer** (`node --version`). `upshift doctor` checks this for you.
+> **Requires Node.js 20.17 or newer** (`node --version`). `upshift doctor` checks your local setup.
 
-**Try it with no install** (always runs the latest release):
+**Run without installing:**
 
 ```bash
 npx upshift-cli@latest --help
-npx upshift-cli@latest scan            # run in your project directory
+npx upshift-cli@latest scan
 ```
 
-**Or install globally** to get the `upshift` command:
+**Or install globally** for the `upshift` command:
 
 ```bash
 npm install -g upshift-cli@latest
 upshift --help
-upshift doctor                         # check Node version, config, and API access
+upshift doctor
 ```
 
-The npm package is `upshift-cli`; the command it installs is `upshift`. Every `upshift …` example below also works as `npx upshift-cli@latest …`.
+The npm package is `upshift-cli` and the binary is `upshift`. Every `upshift <command>` example below also works as `npx upshift-cli@latest <command>`.
 
 ### Quickstart
 
 ```bash
 cd your-project
-npx upshift-cli@latest scan                    # what's outdated or vulnerable
-npx upshift-cli@latest explain react --risk    # what changes if you upgrade
-npx upshift-cli@latest upgrade react --dry-run # preview, then drop --dry-run to apply (tests + auto-rollback)
+upshift scan                                   # outdated packages + vulnerabilities
+upshift radar                                  # local 0-100 dependency health score (A-F)
+upshift plan                                   # safest-first upgrade order (patch -> minor -> major)
+upshift upgrade react --dry-run                # preview command, backup files, and peer checks
+upshift upgrade --all-minor --isolate --yes    # test each minor/patch bump on its own; revert failures
 ```
 
-### From source (dev)
+### Build from source (development)
 
-Building from source needs **Node.js 22.18+** (for the build and test tooling).
+Developing and running the test suite requires **Node.js 22.18+**:
 
 ```bash
 git clone https://github.com/repairman29/upshift-cli.git
 cd upshift-cli
-npm install
+npm ci
 npm run build
 node dist/cli.js --help
 ```
 
 ## Usage
 
-### Scan & Explain
-```bash
-upshift scan                          # See all outdated packages
-upshift scan --json                   # Machine-readable output
-upshift scan --licenses               # Include license per direct dep (npm)
-upshift scan --report report.json     # Write JSON for Radar (central dashboard)
-upshift scan --exclude "@types/*"     # Leave packages out (see "Excluding packages")
-upshift radar                         # Open Radar in browser
+### Scan, Health Score, and Explain
 
-upshift explain react --ai            # AI explains breaking changes
-upshift explain react --from 18 --to 19
-upshift explain react --risk          # low/medium/high risk score
-upshift explain react --changelog     # Fetch changelog from GitHub
+```bash
+upshift scan                                   # outdated dependencies + vulnerabilities
+upshift scan --json                            # machine-readable JSON output
+upshift scan --licenses                        # include license per direct dependency
+upshift scan --exclude "@types/*"              # skip matching packages or globs
+upshift radar                                  # local 0-100 dependency health score
+upshift radar --json                           # JSON health score for CI
+
+upshift explain react --risk                   # low/medium/high risk score
+upshift explain react --changelog              # fetch release notes from GitHub
+upshift explain react --ai                     # BYOK / local AI breaking-change summary
+upshift explain react --ai --provider anthropic --model claude-sonnet-4-5
 ```
 
-### Upgrade & Fix
+### Upgrade, Fix, and Rollback
+
 ```bash
-upshift upgrade react                 # Upgrade with tests + auto-rollback
-upshift upgrade react --to 19.0.0
-upshift upgrade react -y              # Skip approval prompt (e.g. CI)
-upshift upgrade --all                 # Batch upgrade all packages
-upshift upgrade --all-minor           # Only minor/patch updates
-upshift upgrade --all-minor --dry-run # Preview the batch plan
-upshift upgrade --all-minor --isolate # Test each package on its own; keep the ones that pass
-upshift upgrade --all-minor --exclude typescript --exclude "@typescript-eslint/*"
+upshift upgrade react                          # single upgrade with tests + auto-rollback
+upshift upgrade react --to 19.0.0              # pin exact target version
+upshift upgrade react --ignore-scripts         # pass --ignore-scripts to package manager
+upshift upgrade --all-minor --dry-run          # preview minor/patch batch plan
+upshift upgrade --all-minor --isolate --yes --report upshift-report.json
 
-upshift fix react                     # AI generates code fixes
-upshift fix react --dry-run           # Preview changes without applying
+upshift fix react --dry-run                    # preview unified diff grounded in release notes
+upshift fix react --verify --rollback-on-fail -y
+                                               # capture test errors, apply fixes, restore bytes if tests still fail
+upshift fix react --provider ollama --model qwen2.5-coder
 
-upshift rollback                      # Restore previous state
-upshift rollback --list               # See available backups
+upshift rollback                               # restore manifest + lockfile from .upshift/backups
+upshift rollback --list                        # list available backups
 ```
 
-### Suggest & Plan
+### Suggest, Plan, and Migrate
+
 ```bash
-upshift suggest                      # Recommended upgrades (low risk, high value)
-upshift suggest --limit 10           # Top 10 suggestions
-upshift suggest --exclude typescript # Suggestions without these packages
-upshift plan                         # Multi-step upgrade order (dependency + risk)
-upshift plan --mode minor            # Only minor/patch upgrades
-upshift plan --exclude eslint,typescript  # Plan without these packages
-upshift migrate react --list         # List migration templates for react
-upshift migrate react --dry-run      # Preview template application
-upshift migrate next                 # Apply Next.js 13→14 template
-upshift migrate vue --list           # List Vue templates
+upshift suggest                                # top low-risk upgrade candidates
+upshift suggest --limit 10 --json
+upshift plan                                   # ordered upgrade steps (patch -> minor -> major)
+upshift plan --mode minor --exclude eslint,typescript
+upshift migrate --list                         # list templates labeled [codemod] or [guide]
+upshift migrate react --dry-run                # preview AST/literal migration template
 ```
 
-### Interactive & Monorepo
-```bash
-upshift interactive                   # TUI for selecting packages
-upshift workspaces                    # Scan monorepo workspaces
-```
+### Monorepos, Reports, and CI Helpers
 
-### Notifications
 ```bash
-upshift notify --slack https://...    # Send report to Slack
-upshift notify --discord https://...  # Send report to Discord
+upshift workspaces                             # aggregate outdated deps + conflicts across workspaces
+upshift workspaces --score                     # per-workspace and fleet-average health grades
+upshift interactive                            # interactive package picker
+upshift pr-description --from-report upshift-report.json
+upshift notify --slack https://hooks.slack.com/services/...
 ```
 
 ### All commands
 
-Run `upshift <command> --help` for every flag. This list is checked against the CLI in tests, so it can't drift.
+Run `upshift <command> --help` for full option details. `src/docs.test.ts` checks this table against the live CLI command tree on every test run.
 
 | Command | What it does |
 |---|---|
 | `upshift scan` | Scan dependencies for updates and vulnerabilities |
-| `upshift explain <package>` | Explain breaking changes for a dependency |
-| `upshift fix <package>` | AI-powered code fixes for breaking changes (free with BYOK / local model) |
-| `upshift upgrade [package]` | Upgrade one package or a batch, with tests + auto-rollback |
-| `upshift rollback` | Restore a previous state after an upgrade |
-| `upshift audit` | Security audit, optional AI remediation (`--ai`) and `--fix` |
-| `upshift suggest` | Low-risk, high-value upgrade suggestions |
-| `upshift plan` | Ordered multi-step upgrade plan |
-| `upshift migrate [package]` | Apply a migration template (e.g. React 18→19) |
-| `upshift radar` | Dependency health dashboard |
-| `upshift sbom` | Export a CycloneDX SBOM |
-| `upshift badge` | Generate a dependency health badge |
-| `upshift license` | License compliance scan |
-| `upshift debt` | Estimate upgrade debt |
-| `upshift changelog <package>` | Release notes between two versions |
-| `upshift compare <package> <versionA> <versionB>` | Compare two versions of a package |
-| `upshift release` | Generate a CHANGELOG entry from git commits |
-| `upshift pr-description` | PR description for pending dependency upgrades |
-| `upshift schedule` | Generate scheduled dependency-scan workflows |
-| `upshift interactive` | TUI for selecting packages to upgrade |
-| `upshift workspaces` | Scan monorepo workspaces |
-| `upshift notify` | Send scan results to Slack, Discord, or a webhook |
-| `upshift init` | Create a `.upshiftrc.json` config file |
-| `upshift doctor` | Diagnose your environment (Node version, config, API) |
-| `upshift credits` | Show or manage optional Hosted AI credits |
-| `upshift buy-credits` | Buy optional Hosted AI credit packs |
-| `upshift subscribe` | Start a Pro or Team subscription (optional Hosted AI) |
-| `upshift status` | Show optional Hosted AI subscription tier and credit balance |
+| `upshift explain <package>` | Explain version delta, codebase usage, risk, changelog, or `--ai` analysis |
+| `upshift fix <package>` | Evidence-grounded BYOK/local AI code fixes with `--dry-run` and `--rollback-on-fail` |
+| `upshift upgrade [package]` | Test-gated single or batch upgrade (`--isolate`, `--ignore-scripts`, `--report`) |
+| `upshift rollback` | Restore manifests and lockfiles from `.upshift/backups` |
+| `upshift audit` | npm security audit with optional `--ai` remediation plan and `--fix` |
+| `upshift suggest` | Ranked low-risk upgrade candidates |
+| `upshift plan` | Safest-first multi-step upgrade plan (`patch -> minor -> major`) |
+| `upshift radar` | Compute local 0-100 dependency health score (grade A-F) |
+| `upshift sbom` | Export CycloneDX 1.4 or SPDX 2.3 Software Bill of Materials |
+| `upshift badge` | Generate shields.io URL, Markdown, or standalone SVG health badge |
+| `upshift license` | Check dependency licenses against allow/deny policies |
+| `upshift debt` | Estimate upgrade effort and engineering cost across outdated packages |
+| `upshift changelog <package>` | Fetch GitHub release notes between two versions |
+| `upshift compare <package> <versionA> <versionB>` | Compare two package versions (size, downloads, deps, license) |
+| `upshift release` | Generate a CHANGELOG entry from conventional git commits |
+| `upshift migrate [package]` | List or apply bundled/custom migration templates (`[codemod]` and `[guide]`) |
+| `upshift pr-description` | Generate Markdown PR body from pending upgrades or a batch `--report` |
+| `upshift schedule` | Generate or install a scheduled GitHub Actions scan workflow |
+| `upshift interactive` | Interactive terminal UI for choosing packages to upgrade |
+| `upshift workspaces` | Scan monorepo workspaces for outdated dependencies, conflicts, and scores |
+| `upshift notify` | Send scan summaries to Slack, Discord, or a generic webhook |
+| `upshift init` | Create a `.upshiftrc.json` configuration file |
+| `upshift doctor` | Diagnose Node version, package manager, AI configuration, and `.upshiftrc.json` |
+| `upshift support` | Show Apache-2.0 license and optional project support links |
 
-## Human-in-the-loop (oversight)
+## Human-in-the-loop and dirty-tree safety
 
-Self-healing via **LLM-generated code fixes** should be reviewed, not applied blindly. Use `upshift fix --dry-run` to preview changes, then review before applying. For automated pipelines, use approval gates:
+Code modifications and major upgrades should stay under human review:
 
-- **Single upgrade:** By default, major version upgrades prompt `Upgrade X from A to B (major)? [y/N]` when run interactively. Use `-y` to skip (e.g. CI).
-- **Config:** Create `.upshiftrc.json` with `upshift init`. Set `approval.mode` to `"prompt"` (default), `"none"`, or `"webhook"` (POST proposed upgrade to `approval.webhookUrl`; 200 = approve). Set `approval.requireFor` to `["major"]` (default) or `["all"]`. Set `upgradePolicy: { blockRisk: ["high"] }` to block high-risk upgrades (use `-y` to override). Set `autoConfirm: true` to skip all prompts.
-- **Batch:** `upshift upgrade --all` (or `--all-minor`) asks for confirmation before applying; use `-y` to skip. Without a terminal (CI) and without `-y`, it refuses and exits 1 instead of doing nothing.
+- **Preview first:** `upshift fix <pkg> --dry-run` computes AST transforms and regex/literal edits in memory and prints a unified diff without touching disk. `upshift fix <pkg> --rollback-on-fail` snapshots every touched source file before writing and restores original bytes if your test script fails.
+- **Dirty-worktree guards:** `upshift fix` and `upshift rollback` check for uncommitted git changes (or files modified after a backup was taken) and warn or refuse in non-interactive shells unless `--yes` or `--force` is passed.
+- **Automatic `.upshift/.gitignore`:** When Upshift creates `.upshift/backups`, it writes `.upshift/.gitignore` (`*`) inside `.upshift/` automatically so backups never pollute `git status` and never require editing your root `.gitignore`.
+- **Approval policies:** Major version upgrades prompt interactively unless `-y` is passed. In `.upshiftrc.json`, configure `approval.mode` (`"prompt"`, `"none"`, or `"webhook"`), `approval.requireFor` (`["major"]` or `["all"]`), and `upgradePolicy.blockRisk` (`["high"]`).
 
 ## Unattended upgrades (CI / scheduled)
 
-For a weekly job that should land what it safely can:
+For a weekly job that lands passing minor/patch upgrades and holds back broken ones:
 
 ```bash
 upshift upgrade --all-minor --isolate --yes --report upshift-report.json
 upshift pr-description --from-report upshift-report.json --output pr-body.md
 ```
 
-- `--isolate` installs and tests **one package at a time** and reverts only the ones whose install or tests fail, so one breaking upgrade doesn't block the rest. Without it, a test failure rolls back the whole batch. (npm, yarn, pnpm; Python/Ruby/Go batches test once at the end.)
-- Upgrades keep how each dependency is declared: exact pins stay exact, `~` stays `~`, devDependencies stay devDependencies.
-- `--all-minor` upgrades exact pins within their major, and still applies in-range minor/patch updates to packages whose latest is a new major.
-- `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (each with `stage` and `reason`), `tests`, `verification` and `rolledBack`. `verification` is `passed` or `failed` only when a real test run happened; upgrades nobody tested are `unverified`.
-- Pinned tooling (linters, compilers) stays put with an `exclude` list in `.upshiftrc.json`. No flags or post-processing are needed in the workflow; see [Excluding packages](#excluding-packages).
-- **Exit codes:** `0` when every planned upgrade landed, there was nothing to do, or every candidate was excluded. `1` when any upgrade failed, tests failed, the run was refused, or the outdated check itself failed (for example a registry auth error). A broken check is never reported as "up to date". With `--isolate`, a `1` can still leave passing upgrades applied. Commit them and read the report.
+- `--isolate` installs and tests **one package at a time** (npm, yarn, pnpm, bun) and reverts only the packages whose install, peer check, or tests fail. Without `--isolate`, a test failure rolls back the entire batch.
+- Upgrades preserve how each dependency is declared: exact pins stay exact, `~` stays `~`, and `devDependencies` stay in `devDependencies`.
+- `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (with `stage`: `"install" | "peer" | "test" | "skipped"` and `reason`), `tests`, `verification` (`"passed" | "failed" | "unverified" | null`), and `rolledBack`.
+- **Exit codes:** `0` when every planned upgrade landed, nothing was outdated, or all candidates were excluded. `1` when any upgrade failed, tests failed, confirmation was refused in non-TTY without `--yes`, or the outdated check itself failed. With `--isolate`, exit `1` still leaves passing upgrades applied on disk so your workflow can open a PR from the report.
 
 ### Weekly upgrade PR with GitHub Actions
 
-Every Monday, this workflow applies minor/patch upgrades one at a time, keeps the ones whose tests pass and opens a PR for a human to review. Keep linters and compilers in `.upshiftrc.json` so the workflow needs no extra flags:
+Keep pinned compilers and linters in `.upshiftrc.json` (see [Excluding packages](#excluding-packages)):
 
 ```json
 { "exclude": ["eslint", "@typescript-eslint/*", "typescript"] }
@@ -225,8 +217,6 @@ jobs:
       - run: npm ci
       - run: npm install -g upshift-cli@latest
 
-      # Exit 1 with a report: some upgrades failed, and the ones that passed are kept (open the PR).
-      # Exit 1 without a report: the run itself failed (e.g. registry auth). Fail the job.
       - name: Upgrade (minor/patch, tested one by one)
         run: upshift upgrade --all-minor --isolate --yes --report upshift-report.json || test -f upshift-report.json
 
@@ -243,26 +233,22 @@ jobs:
             package-lock.json
 ```
 
-The PR body lists what was upgraded, what failed and why (install or test stage), and what was excluded. `create-pull-request` opens nothing when the run changed no files.
+**pnpm:** Add `pnpm/action-setup@v4` before `setup-node`, set `cache: pnpm`, run `pnpm install --frozen-lockfile`, and commit `pnpm-lock.yaml`.
 
-**pnpm.** Add `- uses: pnpm/action-setup@v4` before `setup-node`, set `cache: pnpm`, install with `pnpm install --frozen-lockfile`, and commit `pnpm-lock.yaml`.
+**Yarn 2+ (Berry):** Run `corepack enable` before `setup-node`, set `cache: yarn`, run `yarn install --immutable`, and commit `yarn.lock`.
 
-**Yarn 2+ (Berry).** Run `corepack enable` before `setup-node`, set `cache: yarn`, install with `yarn install --immutable`, and commit `yarn.lock`. Upshift finds Yarn 2+ updates through the registry (`npmRegistryServer` in `.yarnrc.yml`), because Yarn 2+ has no `yarn outdated`.
-
-**Monorepos.** Add one job step per workspace with `--cwd packages/<name>`, or use a matrix. A `.upshiftrc.json` at the workspace root applies to every package that has no config file of its own.
-
-**Scan only.** For a scheduled report without upgrades, `upshift schedule install` writes a scan workflow to `.github/workflows/upshift.yml`. The [GitHub Action](#github-action) scans pull requests.
+**Monorepos:** Run one step per workspace with `--cwd packages/<name>`, or use a job matrix. A `.upshiftrc.json` at the workspace root applies automatically to any workspace package without its own config file.
 
 ## Excluding packages
 
-Keep packages out of `scan`, `plan`, `suggest`, `debt` and batch `upgrade` (`--all`, `--all-minor`, `--all-patch`), from the command line or once in `.upshiftrc.json`:
+Leave specific packages or scopes out of `scan`, `plan`, `suggest`, `debt`, `pr-description`, and batch `upgrade`:
 
 ```bash
 upshift upgrade --all-minor --exclude typescript --exclude "@typescript-eslint/*"
-upshift scan --exclude eslint,typescript      # comma-separated works too
+upshift scan --exclude eslint,typescript
 upshift plan --exclude "*eslint*"
 upshift suggest --exclude "@types/*"
-upshift debt --exclude typescript             # debt for what you actually plan to upgrade
+upshift debt --exclude typescript
 ```
 
 ```json
@@ -273,29 +259,21 @@ upshift debt --exclude typescript             # debt for what you actually plan 
 }
 ```
 
-- **Patterns:** an exact package name, or a glob. `*` matches any run of characters, including `/`, so `@typescript-eslint/*`, `@types/*` and `*eslint*` all work. `*` also matches nothing, so `eslint*` covers `eslint` itself. `?` matches exactly one character. A bare scope (`@types` or `@types/`) means every package in it. Quote globs in the shell.
-- **Exact means exact:** `react` does not exclude `react-dom`; use `react*`. Matching is case-sensitive, like npm package names. Negation (`!eslint`) is not supported. Such a pattern matches nothing, and Upshift warns about it.
-- **`exclude` and `ignore` are aliases.** Both apply to `scan`, `plan`, `suggest`, `debt`, `pr-description` and batch `upgrade`. `scan.exclude` applies to `scan` only. Patterns from the config file and from `--exclude` are combined.
-- **Reported, not hidden:** excluded packages are listed as `Skipped N excluded packages: ...` and appear under `excluded` in `--json` output (`scan`, `plan`, `suggest`, `debt`) and in `--report` files. `pr-description` lists them on stderr, so its stdout is only the PR body. When nothing is excluded, the JSON has no `excluded` key. `debt` totals, cost and breakdown count only the packages that are left.
-- **Batch only for `upgrade`:** `upshift upgrade <package> --exclude ...` is refused. Naming a package explicitly upgrades it even if the config excludes it, with a warning.
-- **Monorepos:** with `--cwd packages/web` (or when run inside a workspace package), a `.upshiftrc.json` at the workspace root applies, unless the package has its own config file, which then wins.
+- **Patterns:** Exact package names or globs (`*` matches across `/`; `?` matches a single character; bare scopes like `@types` or `@types/` match `@types/*`). Negation (`!eslint`) is not supported and prints a warning.
+- **`exclude` and `ignore` are aliases:** Both apply to `scan`, `plan`, `suggest`, `debt`, `pr-description`, and batch `upgrade`. `scan.exclude` applies to `scan` only.
+- **Reported transparently:** Excluded packages appear under `excluded` in `--json` output and `--report` files whenever at least one package was skipped.
 
-## Fresh clones, lockfiles and monorepos
+## Fresh clones, lockfiles, and monorepos
 
-`scan`, `debt`, `plan` and batch `upgrade` work without `node_modules` (a fresh CI checkout). The installed version is read from the lockfile: `package-lock.json`, `pnpm-lock.yaml` (including `catalog:` and per-workspace importers), `yarn.lock` (Yarn 1 and Yarn 2+), or `bun.lock`. It falls back to `package.json` when there is no lockfile. Such versions are marked `(from lockfile)` / `currentSource` in JSON. In a workspace package, the lockfile at the workspace root is used.
+`scan`, `debt`, `plan`, `suggest`, and batch `upgrade` work on fresh checkouts before `node_modules` exists by reading locked versions from `package-lock.json`, `pnpm-lock.yaml` (including `catalog:`), `yarn.lock` (v1 and Berry), or `bun.lock`, marking resolved entries with `currentSource: "lockfile"`.
 
-- **Yarn 2+ (Berry)** has no `yarn outdated`. Upshift compares each declared range with the registry instead, using `npmRegistryServer` from `.yarnrc.yml` if it is set, otherwise registry.npmjs.org. `workspace:`, `portal:`, `patch:` and other non-registry dependencies are skipped. Yarn 2+ vulnerability data is reported as unavailable, not as zero.
-- **npm workspaces.** Before `npm install` / `npm ci`, `npm outdated` prints `{}` at the workspace root and in every workspace package. Upshift detects this case: there is no `node_modules` at the root, or the package has no `node_modules/<name>` link. It then compares each declared range with the registry instead, using `npm_config_registry` or `registry=` in `.npmrc` (in the package, the workspace root or your home directory), otherwise registry.npmjs.org. Current versions come from `package-lock.json`. Dependencies that npm links to a sibling workspace (`workspace:`, `file:`, `link:`, or a range the sibling's version satisfies) are never compared with a same-named registry package. If the registry can't be reached, the check fails instead of reporting "up to date".
-- **Malformed files fail loudly.** These exit `1` with the file named:
-  - an invalid `package.json` (`INVALID_PACKAGE_JSON`), including a broken sibling workspace that makes npm fail;
-  - an invalid `pnpm-workspace.yaml` (`INVALID_MONOREPO_CONFIG` from `workspaces`).
-
-  An unreadable lockfile falls back to the versions declared in `package.json`.
-- If the outdated check itself fails, `debt` and `pr-description` exit `1` with the reason. They never report "no upgrade debt" for a scan that didn't run.
+- **Yarn 2+ (Berry):** Because Yarn Berry has no `yarn outdated`, Upshift compares declared ranges against `npmRegistryServer` from `.yarnrc.yml` (default `registry.npmjs.org`) and resolves current versions from `yarn.lock`.
+- **npm workspaces:** Before `npm install`, `npm outdated` returns `{}`. Upshift detects uninstalled workspaces, queries your configured registry (`npm_config_registry` or `.npmrc`), fills current versions from the root `package-lock.json`, and skips linked sibling workspace packages.
+- **Loud failures on broken manifests:** Invalid `package.json` (`INVALID_PACKAGE_JSON`), invalid `pnpm-workspace.yaml` (`INVALID_MONOREPO_CONFIG`), and unreachable registries (`OUTDATED_FAILED`) exit `1` rather than pretending dependencies are up to date.
 
 ## `upshift plan --json` output
 
-`upshift plan --json` prints one JSON document on stdout:
+`upshift plan --json` writes a single JSON document to stdout:
 
 ```json
 {
@@ -304,69 +282,30 @@ upshift debt --exclude typescript             # debt for what you actually plan 
   "steps": [
     {
       "order": 1,
-      "name": "react",
-      "current": "18.3.1",
-      "target": "19.3.1",
-      "upgradeType": "major",
-      "risk": "high",
-      "reason": "Major or high risk—upgrade first and run tests"
+      "name": "ms",
+      "current": "2.1.2",
+      "target": "2.1.3",
+      "upgradeType": "patch",
+      "risk": "low",
+      "reason": "Safe to upgrade"
     }
   ],
   "excluded": [{ "name": "eslint", "pattern": "eslint" }]
 }
 ```
 
-| Field | Type | Meaning |
-|---|---|---|
-| `packageManager` | string | `npm`, `yarn`, `pnpm` or `bun` |
-| `mode` | string | `all`, `minor` or `patch`, as passed with `--mode` |
-| `steps` | array | Upgrades in the recommended order, always present |
-| `steps[].order` | number | 1, 2, 3, … in array order |
-| `steps[].name` | string | Package name as declared in `package.json` |
-| `steps[].current` | string | Installed version; without `node_modules`, the lockfile version |
-| `steps[].target` | string | Latest version on the registry |
-| `steps[].upgradeType` | string | `major`, `minor` or `patch` (current → target) |
-| `steps[].risk` | string | `low`, `medium` or `high` |
-| `steps[].reason` | string | One-line advice for humans; the wording may change, so don't parse it |
-| `excluded` | array | Only present when `--exclude` or the config left packages out: `{ name, pattern }` |
-
-- **Order:** steps follow the declaration order in `package.json` (`dependencies`, then `devDependencies`). Packages not declared in that `package.json` come last.
-- **`--mode minor` / `--mode patch`** drop steps whose `upgradeType` is above the mode. The document keeps the same shape, possibly with `steps: []`.
-- **Nothing outdated** (or the only packages listed are installed ahead of `latest`, e.g. from a `beta` tag)**:** the document is `{ "steps": [], "message": "No outdated packages" }`, plus `excluded` if packages were left out. It has no `packageManager` or `mode`. Read `steps`, which is always there, and treat the other keys as optional.
-- **Failure:** exit code `1`, an `Error: ...` message on stderr, and **nothing on stdout**, so `jq` sees no input. Unlike `scan --json` and `debt --json`, plan does not print an `{ "error": … }` document. Check the exit code first.
-- **Network:** risk checks look up each package's weekly downloads, bounded by the [timeouts below](#network-timeouts-and-retries). If that lookup fails, the step's risk is computed without it (an unknown count never raises the risk), and the plan still succeeds.
-
-These rules are pinned by `src/commands/json-schema-contract.test.ts`.
+- **Ordering:** Steps sort safest-first by bump tier (`patch` -> `minor` -> `major`), then by risk (`low` -> `medium` -> `high`), breaking ties by declaration order in `package.json` (`dependencies`, then `devDependencies`).
+- **Audit memoization:** Risk checks run `npm audit --json --package-lock-only` once per directory per `plan` or `suggest` invocation.
+- **Empty plan:** `{ "steps": [], "message": "No outdated packages" }` (plus `excluded` when applicable).
+- **Failure:** Exit code `1` with error details on stderr and nothing on stdout.
 
 ## Network timeouts and retries
 
-Every registry and API request has a timeout, so a dead proxy or a black-holed network can't hang a scan in CI.
-
-| Variable | Default | Effect |
-|---|---|---|
-| `UPSHIFT_HTTP_TIMEOUT_MS` | `10000` | Timeout for each request |
-| `UPSHIFT_HTTP_RETRIES` | `2` | Retries for registry lookups (npm, Yarn 2+ registry, PyPI, crates.io, RubyGems). `0` turns retries off; the maximum is `5` |
-
-- **Retried:** `429 Too Many Requests` and `502`/`503`/`504`, plus connection errors (reset, refused, DNS). `Retry-After` is honoured, but no single wait exceeds 5 seconds. The backoff is exponential otherwise.
-- **Not retried:** timeouts (one slow registry costs one timeout, not three), other `4xx`/`5xx` statuses, and `POST`s such as uploads, notifications and webhooks.
-- **Worst case per lookup** with the defaults is 3 × 10s plus 2 × 5s of waiting. In CI, `UPSHIFT_HTTP_TIMEOUT_MS=5000` keeps scans of large projects snappy.
-- **Approval webhooks** (`approval.mode: "webhook"`) get 60 seconds to answer, since a person may be deciding. No answer counts as **not approved**.
-- When a registry still fails after the retries, the package is reported as unavailable (for example `Note: skipped 1 package …` for Yarn 2+), and the rest of the scan goes on. If every lookup fails, the command fails instead of reporting "up to date".
-
-## What it does today
-
-- **Upgrade** a dependency and **run tests**; **roll back** on failure (package.json + lockfile)
-- **Explain** breaking changes (`explain`, optional `--ai`); **risk** scores and changelogs
-- **Fix** with AI-suggested code changes (`fix`, `--dry-run` supported)
-- **Scan** outdated / vulnerable packages (npm, Yarn 1 and 2+, pnpm, Bun, including monorepo workspaces and fresh clones without `node_modules`; plus Python, Ruby, Go for scan)
-- **Exclude** linters, compilers or whole scopes from scans, plans and batch upgrades (`--exclude` or `.upshiftrc.json`)
-- **Weekly upgrade PRs** from GitHub Actions: tested one package at a time, with a JSON report and a ready-made PR description
-- **Suggest** / **plan** ordered upgrades; **migration templates** (React, Next, Vue, …)
-- **Radar** reports for a **central dependency health** view
+Every registry and webhook request uses bounded timeouts (`UPSHIFT_HTTP_TIMEOUT_MS`, default `10000`) and bounded GET retries (`UPSHIFT_HTTP_RETRIES`, default `2`, max `5`) on HTTP `429`/`502`/`503`/`504` and transient socket errors. Timeouts and `POST` requests are never retried. Approval webhooks (`approval.mode: "webhook"`) wait up to 60 seconds and fail closed if unanswered.
 
 ## Replay lab: 50 breaking upgrades, measured
 
-`npm run bench:replay` runs the built CLI and real npm through 50 upgrade cases. Packages come from a registry on your own machine, so it needs no network once `npm ci` has run. Results for 0.6.0:
+`npm run bench:replay` runs the built CLI and real npm through 50 upgrade cases against a loopback stub registry offline. Results for 0.6.0:
 
 | Measure | Result |
 |---|---|
@@ -376,30 +315,37 @@ Every registry and API request has a timeout, so a dead proxy or a black-holed n
 | Breaking changes fixed by a bundled template (no AI) | 8/24 (33%) |
 | Safe upgrades kept | 4/4 (100%) |
 
-What these numbers do and don't say:
+What these numbers mean and what they do not cover:
 
-- **The packages are stubs.** Each one copies the shape of a documented breaking change (for example `ReactDOM.render` removed in React 19). The real packages were not tested.
-- **npm only.** Yarn and pnpm rollbacks are not measured here.
-- **The fix rate covers bundled [migration templates](migrations/README.md) only, not `fix` with AI.** 8 of the 24 cases were picked because a template exists for them, so don't read it as the share of real breakages Upshift fixes.
-- **The one version that didn't come back** is a project with no lockfile. Its files are restored exactly, but npm then installs the newest version in range. Commit a lockfile.
-- Results are judged from file hashes and the test processes that really ran, not from what Upshift prints. `npm run bench:replay -- --self-test` plants six faults and checks that each one is caught.
+- **Stub packages, real npm:** Each fixture reproduces the shape of a real breaking change (such as `ReactDOM.render` removal in React 19) against a local HTTP registry.
+- **npm only:** Yarn, pnpm, and Bun rollbacks are covered in unit tests, not in this 50-case harness.
+- **Bundled templates only:** The 8/24 fix rate measures deterministic [migration templates](migrations/README.md) without AI, not `upshift fix`.
+- **One unlocked version drift:** The single 37/38 case intentionally has no lockfile; manifest bytes are restored identically, while npm resolves the newest in-range version on reinstall. Always commit a lockfile.
 
-Every case, its source link and the known gaps are in the [scorecard](tests/replay-lab/SCORECARD.md) ([JSON](tests/replay-lab/SCORECARD.json)).
+Full per-case results live in [tests/replay-lab/SCORECARD.md](tests/replay-lab/SCORECARD.md) and [tests/replay-lab/SCORECARD.json](tests/replay-lab/SCORECARD.json).
 
-## AI configuration
+## AI configuration (BYOK and local models only)
 
-`upshift explain --ai`, `upshift fix`, and `upshift audit --ai` are **free and unmetered** with your own API key or a local model — no Upshift account, no credit deductions, and no call limits.
+Upshift has no hosted AI billing, credits, or accounts. `upshift explain --ai`, `upshift fix`, and `upshift audit --ai` talk directly to the provider or local model you configure:
 
-- **OpenAI (BYOK):** set `OPENAI_API_KEY` (optional: `OPENAI_MODEL`, defaults to `gpt-4o-mini`).
-- **Anthropic (BYOK):** set `ANTHROPIC_API_KEY` (optional: `ANTHROPIC_MODEL`, defaults to `claude-sonnet-4-5`).
-- **Gemini (BYOK):** set `GEMINI_API_KEY` (optional: `GEMINI_MODEL`, defaults to `gemini-2.5-flash`).
-- **Local model (Ollama, LM Studio, vLLM, etc.):** point `OPENAI_BASE_URL` at any OpenAI-compatible server (e.g. `OPENAI_BASE_URL=http://127.0.0.1:11434/v1` and `OPENAI_MODEL=qwen2.5-coder`), or set `OLLAMA_HOST=http://127.0.0.1:11434` (optional: `OLLAMA_MODEL`).
+- **OpenAI:** `export OPENAI_API_KEY=...` (optional `OPENAI_MODEL`, default `gpt-4.1-mini`).
+- **Anthropic:** `export ANTHROPIC_API_KEY=...` (optional `ANTHROPIC_MODEL`, default `claude-sonnet-4-5`).
+- **Google Gemini:** `export GEMINI_API_KEY=...` (optional `GEMINI_MODEL`, default `gemini-2.5-flash`).
+- **Ollama (local):** `export OLLAMA_HOST=http://127.0.0.1:11434` (optional `OLLAMA_MODEL`, default `llama3.2`).
+- **LM Studio / vLLM / llama.cpp / OpenAI-compatible:** `export OPENAI_BASE_URL=http://127.0.0.1:1234/v1` (set `OPENAI_MODEL` or `UPSHIFT_LOCAL_MODEL`; if omitted on localhost, Upshift queries `/v1/models` automatically).
+- **Selecting among multiple keys:** Set `UPSHIFT_AI_PROVIDER` (`openai | anthropic | gemini | ollama | custom`) or pass `--provider <name> --model <id>` on `explain`, `fix`, or `audit`.
 
-**Optional Hosted AI:** If you prefer not to manage provider keys, set `UPSHIFT_API_TOKEN` and `UPSHIFT_AI_URL` to use Upshift's hosted AI backend. Hosted AI usage is metered by hosted credits; credit packs and subscription tiers are listed in **[pricing.json](pricing.json)** (when hosted credits run out, the CLI exits with code 2).
+## Privacy & Telemetry (Off by Default)
+
+- **Telemetry is OFF by default (`false`).** Default runs of `upshift scan`, `upshift upgrade`, `upshift suggest`, `upshift compare`, and `upshift doctor` make zero telemetry or confidence-server calls.
+- **Strict opt-in:** Outcome signals and confidence queries run only if you explicitly set **both** `UPSHIFT_TELEMETRY=1` (or `"telemetry": true` in `.upshiftrc.json`) **and** `UPSHIFT_API_URL`, and are still suppressed automatically whenever `CI`, `DO_NOT_TRACK`, or `UPSHIFT_NO_TELEMETRY` is set, whenever `package.json` has `"private": true`, or for `@scope/*` packages when a custom registry is configured.
+- **Source-code privacy:** Cloud BYOK AI calls send package names, versions, public release notes, and (when `--error-file` or `--verify` is passed) redacted compiler/test errors. Your local source code is never sent to cloud AI providers unless you explicitly pass `--send-code` on `upshift fix`.
+
+See [docs/PRIVACY_AND_TELEMETRY.md](docs/PRIVACY_AND_TELEMETRY.md) for the complete network table.
 
 ## GitHub Action
 
-Add to your repo for automated scanning on PRs. The action installs the published `upshift-cli` and runs `upshift scan`:
+Run automated dependency scans and A-F health scoring on pull requests:
 
 ```yaml
 # .github/workflows/upshift.yml
@@ -418,9 +364,19 @@ jobs:
 
 See [action.yml](action.yml) for all inputs and outputs.
 
+## Support
+
+Upshift is 100% free and open-source under the [Apache-2.0 License](LICENSE). Paying unlocks nothing: there are no feature gates, credit meters, hosted tiers, or runtime nags.
+
+If Upshift saved you an afternoon untangling a bad upgrade:
+
+- Star or share the repository: [github.com/repairman29/upshift-cli](https://github.com/repairman29/upshift-cli)
+- Contribute a bug report or framework migration template: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Run `upshift support` anytime for project info (optional sponsor links will be posted here once active; see [.github/FUNDING.yml](.github/FUNDING.yml)).
+
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Migration templates are especially welcome — the schema is in [migrations/README.md](migrations/README.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). New framework migration templates are especially welcome; see [migrations/README.md](migrations/README.md) for the schema.
 
 ## License
 

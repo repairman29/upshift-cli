@@ -216,4 +216,28 @@ describe("rollback", () => {
     expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining(backupDir));
     consoleSpy.mockRestore();
   });
+
+  it("warns and asks before overwriting files modified after the backup, and force: true restores without prompting", async () => {
+    writeFileSync(path.join(TMP, "package.json"), '{"name":"before-upgrade"}');
+    createManifestBackup(TMP, [path.join(TMP, "package.json")]);
+    // User edits package.json after the backup was taken
+    writeFileSync(path.join(TMP, "package.json"), '{"name":"edited-by-hand"}');
+
+    vi.mocked(select).mockResolvedValueOnce(0);
+    vi.mocked(confirm).mockResolvedValueOnce(false);
+    const origIsTTY = process.stdin.isTTY;
+    process.stdin.isTTY = true;
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await runRollback({ cwd: TMP, interactive: true });
+      expect(confirm).toHaveBeenCalled();
+      expect(readFileSync(path.join(TMP, "package.json"), "utf8")).toBe('{"name":"edited-by-hand"}');
+
+      await runRollback({ cwd: TMP, force: true });
+      expect(readFileSync(path.join(TMP, "package.json"), "utf8")).toBe('{"name":"before-upgrade"}');
+    } finally {
+      process.stdin.isTTY = origIsTTY;
+      logSpy.mockRestore();
+    }
+  });
 });

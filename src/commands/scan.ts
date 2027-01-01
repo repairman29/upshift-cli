@@ -1,5 +1,4 @@
 import { Command } from "commander";
-import chalk from "chalk";
 import { runScan } from "../lib/scan.js";
 import { collectExclude } from "../lib/exclude.js";
 import { writeJsonError } from "../lib/json-output.js";
@@ -13,14 +12,13 @@ export function scanCommand(): Command {
     .description("Scan dependencies for updates and vulnerabilities")
     .option("--json", "Output results as JSON", false)
     .option("--licenses", "Include license for each direct dependency (npm, Python)", false)
-    .option("--report <path>", "Write JSON report to file (for Radar/dashboard)")
+    .option("--report <path>", "Write JSON report to file")
     .option(
       "--upload",
-      "Upload report to Radar Pro (requires --report, UPSHIFT_RADAR_TOKEN, UPSHIFT_RADAR_UPLOAD_URL)",
+      "Upload report to a self-hosted webhook (requires --report, UPSHIFT_RADAR_TOKEN, UPSHIFT_RADAR_UPLOAD_URL)",
       false
     )
     .option("--cwd <path>", "Project directory to scan", process.cwd())
-    .option("--org <orgId>", "Attribute this scan to an org's shared credit pool (Team plan)")
     .option(
       "--exclude <pattern>",
       "Leave packages out of the results (name or glob like @types/*; repeatable or comma-separated)",
@@ -53,9 +51,7 @@ Examples:
           process.exit(1);
         }
         if (!uploadToken || !uploadUrl) {
-          console.error(
-            "Error: --upload requires env UPSHIFT_RADAR_TOKEN and UPSHIFT_RADAR_UPLOAD_URL (e.g. your Supabase function URL)"
-          );
+          console.error("Error: --upload requires env UPSHIFT_RADAR_TOKEN and UPSHIFT_RADAR_UPLOAD_URL");
           process.exit(1);
         }
         validateOrExit(webhookUrlSchema, uploadUrl);
@@ -75,43 +71,6 @@ Examples:
         if (options.json) writeJsonError(error, "SCAN_FAILED");
         else console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
         process.exitCode = 1;
-        return;
-      }
-      if (options.org) {
-        const apiToken = process.env.UPSHIFT_API_TOKEN;
-        const apiBase = process.env.UPSHIFT_API_URL || "https://upshiftai.dev";
-        if (!apiToken) {
-          console.error(chalk.yellow("Warning: UPSHIFT_API_TOKEN not set — org credit consumption skipped."));
-        } else {
-          try {
-            const res = await fetch(`${apiBase}/api/credits/consume-org`, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${apiToken}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({ orgId: options.org, amount: 1, command: "scan" }),
-            });
-            if (res.status === 402) {
-              const data = await res.json();
-              console.error(
-                chalk.red(`Org credit limit reached (${data.remaining ?? 0} remaining). Contact your org admin.`)
-              );
-              process.exit(1);
-            }
-            if (!res.ok) {
-              const data = await res.json().catch(() => ({}));
-              console.error(chalk.yellow(`Warning: org credit consumption failed — ${data.error || res.status}`));
-            }
-          } catch (err) {
-            // Non-fatal — don't block the scan
-            console.error(
-              chalk.yellow(
-                `Warning: could not reach Upshift API for org credits — ${err instanceof Error ? err.message : String(err)}`
-              )
-            );
-          }
-        }
       }
     });
 
