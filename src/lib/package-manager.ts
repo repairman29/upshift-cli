@@ -253,6 +253,23 @@ export async function reinstallDependencies(cwd: string, pm?: PackageManager): P
   }
 }
 
+/** The script `npm init` writes: it always fails and tests nothing. */
+const NPM_TEST_PLACEHOLDER = /^echo\s+(["']?)Error: no test specified\1\s*&&\s*exit 1$/;
+
+/**
+ * The project's "test" script, or null when there is nothing that could verify an upgrade: no script,
+ * a blank one, or npm's "no test specified" placeholder.
+ */
+export function getTestScript(cwd: string): string | null {
+  const packageJsonPath = path.join(cwd, "package.json");
+  if (!existsSync(packageJsonPath)) return null;
+  const pkg = JSON.parse(readFileSync(packageJsonPath, "utf8")) as { scripts?: Record<string, unknown> };
+  const script = pkg.scripts?.test;
+  if (typeof script !== "string") return null;
+  const trimmed = script.trim();
+  return trimmed === "" || NPM_TEST_PLACEHOLDER.test(trimmed) ? null : script;
+}
+
 export async function runTests(cwd: string, pm?: PackageManager): Promise<void> {
   const testCommand = parseTestCommand(loadConfig(cwd).testCommand);
   if (testCommand) {

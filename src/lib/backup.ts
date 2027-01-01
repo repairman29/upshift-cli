@@ -257,6 +257,42 @@ export function restoreBackupFiles(cwd: string, backupDir: string): RestoreResul
   return result;
 }
 
+/**
+ * Paths whose bytes (or absence) differ from the backup; [] means the tracked files are exactly as they
+ * were when it was taken. Legacy backups without a manifest are compared file by file.
+ */
+export function backupDrift(cwd: string, backupDir: string): string[] {
+  let entries = readManifest(backupDir)?.entries;
+  try {
+    entries ??= readdirSync(backupDir)
+      .filter((f) => RESTORABLE_BASENAMES.has(f))
+      .map((f) => ({ path: f, stored: f }));
+  } catch {
+    return [backupDir];
+  }
+  return entries
+    .filter(({ path: rel, stored }) => {
+      const target = path.resolve(cwd, rel);
+      try {
+        if (stored === null) return existsSync(target);
+        return !readFileSync(target).equals(readFileSync(path.join(backupDir, stored)));
+      } catch {
+        return true;
+      }
+    })
+    .map((e) => e.path);
+}
+
+/**
+ * Undo what a rollback's reinstall did to the restored files: `npm install` creates a lockfile where
+ * there was none and rewrites old lockfile formats. Returns the paths that still differ afterwards.
+ */
+export function restoreAfterReinstall(cwd: string, backupDir: string): string[] {
+  if (backupDrift(cwd, backupDir).length === 0) return [];
+  restoreBackupFiles(cwd, backupDir);
+  return backupDrift(cwd, backupDir);
+}
+
 /** Newest backup directory (lexically latest stamp), ignoring stray files. */
 export function latestBackupDir(cwd: string): string | null {
   const backupRoot = path.join(cwd, ".upshift", "backups");

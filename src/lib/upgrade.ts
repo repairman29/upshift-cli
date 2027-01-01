@@ -12,13 +12,14 @@ import { runRubyUpgrade } from "./upgrade-ruby.js";
 import { runGoUpgrade } from "./upgrade-go.js";
 import { emitAuditEvent } from "./audit-log.js";
 import { fetchWithTimeout } from "./http.js";
-import { createManifestBackup, latestBackupDir, restoreBackupFiles } from "./backup.js";
+import { createManifestBackup, latestBackupDir, restoreAfterReinstall, restoreBackupFiles } from "./backup.js";
 import { installInterruptRollback, type InterruptGuard } from "./interrupt-guard.js";
 import { findPeerConflicts, formatPeerConflictHelp, toPeerConflictError, type PeerConflict } from "./peer-deps.js";
 import {
   resolvePackageManager,
   installPackage,
   getLockfileNames,
+  getTestScript,
   runTests as runPmTests,
   reinstallDependencies,
   getAddCommand,
@@ -266,7 +267,10 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
     }
 
     const testScript = getTestScript(options.cwd);
-    let testsPassed = false;
+    // null = no test run verified this upgrade; only a real, green run may set true.
+    let testsPassed: boolean | null = null;
+    let unverifiedReason = "no test script configured";
+    if (options.skipTests) unverifiedReason = "tests skipped with --skip-tests";
     if (options.skipTests) {
       process.stdout.write(
         chalk.yellow("Skipping tests (--skip-tests); no automatic rollback if this upgrade breaks something.\n")
@@ -286,6 +290,7 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
             chalk.green("Rolled back to the previous state (package.json and lockfile restored).\n")
           );
         }
+        process.stdout.write("Verification: failed (tests failed with the upgrade applied)\n");
         await emitAuditEvent("upgrade", "package", options.packageName, {
           from_version: currentVersion,
           to_version: targetVersion,
@@ -330,7 +335,7 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
     await emitAuditEvent("upgrade", "package", options.packageName, {
       from_version: currentVersion,
       to_version: targetVersion,
-      outcome: testsPassed ? "success" : "tests_failed",
+      outcome: testsPassed ? "success" : "unverified",
     });
 
     // Non-fatally report upgrade signal for community confidence data
@@ -339,14 +344,20 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       fromVersion: currentVersion ?? undefined,
       toVersion: targetVersion ?? "",
       outcome: testsPassed ? "success" : "partial",
-      testsPassed: testsPassed ?? null,
+      testsPassed,
     }).catch(() => {});
 
-    spinner.succeed("Upgrade complete");
+    if (testsPassed) {
+      process.stdout.write("Verification: passed\n");
+      spinner.succeed("Upgrade complete");
+    } else {
+      process.stdout.write(chalk.yellow(`Verification: unverified (${unverifiedReason})\n`));
+      spinner.warn(`Upgrade complete, but unverified: ${unverifiedReason}`);
+    }
   } catch (error) {
     spinner.fail("Upgrade failed");
-    if (backupDir) {
-      await tryRollback(options.cwd, packageManager, backupDir);
+    if (backupDir && (await tryRollback(options.cwd, packageManager, backupDir))) {
+      process.stdout.write(chalk.green("Rolled back to the previous state (package.json and lockfile restored).\n"));
     }
     reportUpgradeSignal({
       packageName: options.packageName,
@@ -364,7 +375,8 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
 /**
  * Files an install can modify: the package's package.json and lockfile, plus the workspace-root
  * lockfile when the package lives inside a monorepo. Absent files are tracked too so that a
- * lockfile created by the install is removed again on rollback.
+ * lockfile created by the install is removed again on rollback. npm writes to npm-shrinkwrap.json
+ * instead of package-lock.json when one exists (and never creates it), so it is tracked when present.
  */
 export function getBackupFileList(
   cwd: string,
@@ -374,6 +386,10 @@ export function getBackupFileList(
   const lockfiles = getLockfileNames(pm);
   const files = [path.join(cwd, "package.json"), ...lockfiles.map((lf) => path.join(cwd, lf))];
   if (path.resolve(lockRootDir) !== path.resolve(cwd)) files.push(...lockfiles.map((lf) => path.join(lockRootDir, lf)));
+  if (pm === "npm") {
+    const shrinkwraps = [...new Set([cwd, lockRootDir])].map((dir) => path.join(dir, "npm-shrinkwrap.json"));
+    files.push(...shrinkwraps.filter((f) => existsSync(f)));
+  }
   return files;
 }
 
@@ -415,17 +431,12 @@ async function getTargetPeerDependencies(
   }
 }
 
-function getTestScript(cwd: string): string | null {
-  const packageJsonPath = path.join(cwd, "package.json");
-  if (!existsSync(packageJsonPath)) return null;
-  const raw = readFileSync(packageJsonPath, "utf8");
-  const pkg = JSON.parse(raw) as { scripts?: Record<string, string> };
-  return pkg.scripts?.test ?? null;
-}
-
 /**
  * Restore package.json + lockfile(s) from `backupDir` (defaults to the newest backup) and reinstall.
  * Pass the backup created by the current run whenever possible.
+ *
+ * Returns true only when every tracked file is byte-identical to the backup (or absent again) after the
+ * reinstall, and the reinstall succeeded. Otherwise it prints what is left to do and returns false.
  */
 export async function tryRollback(
   cwd: string,
@@ -441,12 +452,20 @@ export async function tryRollback(
     process.stdout.write(chalk.red(`Could not restore ${s.path}: ${s.reason}\n`));
   }
 
+  let reinstalled = true;
   try {
     await reinstallDependencies(cwd, pm);
   } catch {
+    reinstalled = false;
     process.stdout.write(chalk.red(`Rollback ${pm} install failed. Please reinstall manually.\n`));
   }
-  return true;
+  const drift = restoreAfterReinstall(cwd, dir);
+  if (drift.length > 0) {
+    process.stdout.write(
+      chalk.red(`Rollback incomplete: ${drift.join(", ")} still differ from the backup at ${dir}\n`)
+    );
+  }
+  return reinstalled && result.skipped.length === 0 && drift.length === 0;
 }
 
 function getCurrentVersion(cwd: string, packageName: string): string | null {
@@ -580,7 +599,7 @@ function recordOutcome(
     packageName: string;
     fromVersion?: string;
     toVersion?: string;
-    testsPassed: boolean;
+    testsPassed: boolean | null;
   }
 ): void {
   try {

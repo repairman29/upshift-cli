@@ -1,0 +1,2664 @@
+{
+  "about": "Stub packages and cases for run.mjs. The stubs copy the shape of the change documented at each case's modeledOn link; they are not the real packages.",
+  "groups": {
+    "major-api": {
+      "count": 12,
+      "title": "Major versions that break an API"
+    },
+    "template-fix": {
+      "count": 8,
+      "title": "Breaks a bundled template can fix"
+    },
+    "peer": {
+      "count": 8,
+      "title": "Peer conflicts"
+    },
+    "lockfile": {
+      "count": 8,
+      "title": "Lockfile shapes"
+    },
+    "unverified": {
+      "count": 6,
+      "title": "Upgrades no test checked"
+    },
+    "breaking-minor": {
+      "count": 4,
+      "title": "Breaking minor, patch and 0.x versions"
+    },
+    "control": {
+      "count": 4,
+      "title": "Safe upgrades that should land"
+    }
+  },
+  "packages": {
+    "chalk": {
+      "4.1.2": {
+        "manifest": {},
+        "files": {
+          "index.js": ["module.exports = { green: (s) => \"<green>\" + s + \"</green>\" };"]
+        }
+      },
+      "5.3.0": {
+        "manifest": {
+          "type": "module",
+          "exports": "./index.js"
+        },
+        "files": {
+          "index.js": ["export default { green: (s) => \"<green>\" + s + \"</green>\" };"]
+        }
+      }
+    },
+    "node-fetch": {
+      "2.7.0": {
+        "manifest": {},
+        "files": {
+          "index.js": ["module.exports = async (url) => ({ ok: true, url });"]
+        }
+      },
+      "3.3.2": {
+        "manifest": {
+          "type": "module",
+          "exports": "./index.js"
+        },
+        "files": {
+          "index.js": ["export default async (url) => ({ ok: true, url });"]
+        }
+      }
+    },
+    "uuid": {
+      "3.4.0": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.v4 = require(\"./v4\");"],
+          "v4.js": ["module.exports = () => \"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d\";"]
+        }
+      },
+      "8.3.2": {
+        "manifest": {
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          }
+        },
+        "files": {
+          "index.js": ["exports.v4 = () => \"9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d\";"]
+        }
+      }
+    },
+    "glob": {
+      "8.0.3": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "module.exports = (pattern, options, cb) => {",
+            "  process.nextTick(cb || options, null, [\"a.js\", \"b.js\"]);",
+            "};"
+          ]
+        }
+      },
+      "8.1.0": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "module.exports = (pattern, options, cb) => {",
+            "  process.nextTick(cb || options, null, [\"a.js\", \"b.js\"]);",
+            "};"
+          ]
+        }
+      },
+      "9.3.5": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.glob = async () => [\"a.js\", \"b.js\"];",
+            "exports.globSync = () => [\"a.js\", \"b.js\"];"
+          ]
+        }
+      }
+    },
+    "commander": {
+      "6.2.1": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "class Command {",
+            "  constructor() {",
+            "    this.names = [];",
+            "    this._optionValues = {};",
+            "  }",
+            "  option(flags) {",
+            "    this.names.push(flags.split(\"--\")[1]);",
+            "    return this;",
+            "  }",
+            "  parse(argv) {",
+            "    for (const name of this.names) this[name] = argv.includes(\"--\" + name);",
+            "    return this;",
+            "  }",
+            "  opts() {",
+            "    return Object.fromEntries(this.names.map((name) => [name, this[name]]));",
+            "  }",
+            "}",
+            "exports.Command = Command;"
+          ]
+        }
+      },
+      "7.2.0": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "class Command {",
+            "  constructor() {",
+            "    this.names = [];",
+            "    this._optionValues = {};",
+            "  }",
+            "  option(flags) {",
+            "    this.names.push(flags.split(\"--\")[1]);",
+            "    return this;",
+            "  }",
+            "  parse(argv) {",
+            "    for (const name of this.names) this._optionValues[name] = argv.includes(\"--\" + name);",
+            "    return this;",
+            "  }",
+            "  opts() {",
+            "    return this._optionValues;",
+            "  }",
+            "}",
+            "exports.Command = Command;"
+          ]
+        }
+      }
+    },
+    "express": {
+      "4.21.2": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "module.exports = () => {",
+            "  const routes = [];",
+            "  const add = (method) => (path, handler) => routes.push({ method, path, handler });",
+            "  const app = { routes, get: add(\"GET\"), delete: add(\"DELETE\") };",
+            "  app.del = app.delete;",
+            "  return app;",
+            "};"
+          ]
+        }
+      },
+      "5.1.0": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "module.exports = () => {",
+            "  const routes = [];",
+            "  const add = (method) => (path, handler) => routes.push({ method, path, handler });",
+            "  const app = { routes, get: add(\"GET\"), delete: add(\"DELETE\") };",
+            "  return app;",
+            "};"
+          ]
+        }
+      }
+    },
+    "@hapi/joi": {
+      "15.1.1": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.string = () => ({",
+            "  validate: (value) => (typeof value === \"string\" ? { value } : { value, error: new Error(\"must be a string\") }),",
+            "});",
+            "exports.validate = (value, schema) => schema.validate(value);"
+          ]
+        }
+      },
+      "16.1.8": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.string = () => ({",
+            "  validate: (value) => (typeof value === \"string\" ? { value } : { value, error: new Error(\"must be a string\") }),",
+            "});"
+          ]
+        }
+      }
+    },
+    "mongoose": {
+      "6.13.8": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.model = (name) => ({",
+            "  findOne(query, cb) {",
+            "    const doc = { model: name, ...query };",
+            "    if (!cb) return Promise.resolve(doc);",
+            "    process.nextTick(cb, null, doc);",
+            "  },",
+            "});"
+          ]
+        }
+      },
+      "7.8.6": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.model = (name) => ({",
+            "  findOne(query, cb) {",
+            "    if (typeof cb === \"function\") throw new Error(\"Model.findOne() no longer accepts a callback\");",
+            "    return Promise.resolve({ model: name, ...query });",
+            "  },",
+            "});"
+          ]
+        }
+      }
+    },
+    "redis": {
+      "3.1.2": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.createClient = () => ({ get: (key, cb) => process.nextTick(cb, null, \"value:\" + key) });"
+          ]
+        }
+      },
+      "4.7.0": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.createClient = () => {",
+            "  let open = false;",
+            "  return {",
+            "    connect: async () => void (open = true),",
+            "    get: async (key) => {",
+            "      if (!open) throw new Error(\"The client is closed\");",
+            "      return \"value:\" + key;",
+            "    },",
+            "  };",
+            "};"
+          ]
+        }
+      }
+    },
+    "eslint": {
+      "8.57.1": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.ESLint = class {",
+            "  constructor(options = {}) {",
+            "    this.options = options;",
+            "  }",
+            "};"
+          ]
+        }
+      },
+      "9.39.5": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.ESLint = class {",
+            "  constructor(options = {}) {",
+            "    if (\"useEslintrc\" in options) throw new Error(\"Invalid Options: Unknown options: useEslintrc\");",
+            "    this.options = options;",
+            "  }",
+            "};"
+          ]
+        }
+      },
+      "7.32.0": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.ESLint = class {};"]
+        }
+      }
+    },
+    "@typescript-eslint/parser": {
+      "6.21.0": {
+        "manifest": {
+          "peerDependencies": {
+            "eslint": "^7.0.0 || ^8.0.0"
+          }
+        },
+        "files": {
+          "index.js": ["exports.parse = (code) => ({ type: \"Program\", code });"]
+        }
+      },
+      "8.58.1": {
+        "manifest": {
+          "peerDependencies": {
+            "eslint": "^8.57.0 || ^9.0.0 || ^10.0.0"
+          }
+        },
+        "files": {
+          "index.js": ["exports.parse = (code) => ({ type: \"Program\", code });"]
+        }
+      }
+    },
+    "zod": {
+      "3.25.76": {
+        "manifest": {
+          "type": "module",
+          "exports": "./index.js"
+        },
+        "files": {
+          "index.js": [
+            "const string = () => ({",
+            "  parse(value) {",
+            "    if (typeof value !== \"string\") throw new Error(\"expected string\");",
+            "    return value;",
+            "  },",
+            "});",
+            "const record = (keyType, valueType = keyType) => ({",
+            "  parse: (value) => Object.fromEntries(Object.entries(value).map(([k, v]) => [k, valueType.parse(v)])),",
+            "});",
+            "export const z = { string, record };"
+          ]
+        }
+      },
+      "4.3.6": {
+        "manifest": {
+          "type": "module",
+          "exports": "./index.js"
+        },
+        "files": {
+          "index.js": [
+            "const string = () => ({",
+            "  parse(value) {",
+            "    if (typeof value !== \"string\") throw new Error(\"expected string\");",
+            "    return value;",
+            "  },",
+            "});",
+            "const record = (keyType, valueType) => ({",
+            "  parse: (value) => Object.fromEntries(Object.entries(value).map(([k, v]) => [k, valueType.parse(v)])),",
+            "});",
+            "export const z = { string, record };"
+          ]
+        }
+      }
+    },
+    "react": {
+      "18.3.1": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.version = \"18.3.1\";",
+            "exports.createElement = (type, props, ...children) => ({ type, props: props || {}, children });"
+          ]
+        }
+      },
+      "19.3.1": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.version = \"19.3.1\";",
+            "exports.createElement = (type, props, ...children) => ({ type, props: props || {}, children });"
+          ]
+        }
+      }
+    },
+    "react-dom": {
+      "18.3.1": {
+        "manifest": {
+          "exports": {
+            ".": "./index.js",
+            "./client": "./client.js",
+            "./package.json": "./package.json"
+          },
+          "peerDependencies": {
+            "react": "^18.3.1"
+          }
+        },
+        "files": {
+          "client.js": [
+            "const html = (el) =>",
+            "  typeof el === \"string\" ? el : \"<\" + el.type + \">\" + el.children.map(html).join(\"\") + \"</\" + el.type + \">\";",
+            "exports.createRoot = (container) => ({",
+            "  render(element) {",
+            "    container.innerHTML = html(element);",
+            "  },",
+            "});",
+            "exports.hydrateRoot = (container, element) => {",
+            "  if (container.innerHTML !== html(element)) throw new Error(\"Hydration failed\");",
+            "  container.hydrated = true;",
+            "};"
+          ],
+          "index.js": [
+            "const client = require(\"./client.js\");",
+            "exports.version = \"18.3.1\";",
+            "exports.render = (element, container) => client.createRoot(container).render(element);",
+            "exports.hydrate = (element, container) => client.hydrateRoot(container, element);"
+          ]
+        }
+      },
+      "19.3.1": {
+        "manifest": {
+          "exports": {
+            ".": "./index.js",
+            "./client": "./client.js",
+            "./package.json": "./package.json"
+          },
+          "peerDependencies": {
+            "react": "^19.3.1"
+          }
+        },
+        "files": {
+          "client.js": [
+            "const html = (el) =>",
+            "  typeof el === \"string\" ? el : \"<\" + el.type + \">\" + el.children.map(html).join(\"\") + \"</\" + el.type + \">\";",
+            "exports.createRoot = (container) => ({",
+            "  render(element) {",
+            "    container.innerHTML = html(element);",
+            "  },",
+            "});",
+            "exports.hydrateRoot = (container, element) => {",
+            "  if (container.innerHTML !== html(element)) throw new Error(\"Hydration failed\");",
+            "  container.hydrated = true;",
+            "};"
+          ],
+          "index.js": ["exports.version = \"19.3.1\";", "exports.flushSync = (fn) => fn();"]
+        }
+      }
+    },
+    "vue": {
+      "2.7.16": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "module.exports = class Vue {",
+            "  constructor(options) {",
+            "    Object.assign(this, typeof options.data === \"function\" ? options.data() : options.data, options.methods);",
+            "  }",
+            "  $mount(selector) {",
+            "    this.$el = selector;",
+            "    return this;",
+            "  }",
+            "};"
+          ]
+        }
+      },
+      "3.5.47": {
+        "manifest": {
+          "type": "module",
+          "exports": "./index.js"
+        },
+        "files": {
+          "index.js": [
+            "export const createApp = (options) => ({",
+            "  mount(selector) {",
+            "    return { ...(options.data ? options.data.call(undefined) : {}), ...options.methods, $el: selector };",
+            "  },",
+            "});"
+          ]
+        }
+      }
+    },
+    "vuex": {
+      "3.6.2": {
+        "manifest": {
+          "peerDependencies": {
+            "vue": "^2.0.0"
+          }
+        },
+        "files": {
+          "index.js": ["exports.Store = class {};"]
+        }
+      }
+    },
+    "@angular/core": {
+      "16.2.12": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.VERSION = { major: \"16\" };"]
+        }
+      },
+      "17.3.12": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.VERSION = { major: \"17\" };"]
+        }
+      }
+    },
+    "@angular/common": {
+      "17.3.12": {
+        "manifest": {
+          "peerDependencies": {
+            "@angular/core": "17.3.12"
+          }
+        },
+        "files": {
+          "index.js": ["exports.VERSION = { major: \"17\" };"]
+        }
+      },
+      "16.2.12": {
+        "manifest": {
+          "peerDependencies": {
+            "@angular/core": "16.2.12"
+          }
+        },
+        "files": {
+          "index.js": ["exports.VERSION = { major: \"16\" };"]
+        }
+      }
+    },
+    "@stripe/stripe-js": {
+      "5.10.0": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.loadStripe = async (key) => ({ key });"]
+        }
+      },
+      "6.0.0": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.loadStripe = async (key) => ({ key });"]
+        }
+      }
+    },
+    "@stripe/react-stripe-js": {
+      "3.1.0": {
+        "manifest": {
+          "peerDependencies": {
+            "@stripe/stripe-js": "^1.44.1 || ^2.0.0 || ^3.0.0 || ^4.0.0 || ^5.0.0"
+          }
+        },
+        "files": {
+          "index.js": ["exports.Elements = \"Elements\";"]
+        }
+      }
+    },
+    "vite": {
+      "4.5.14": {
+        "manifest": {
+          "type": "module",
+          "exports": "./index.js"
+        },
+        "files": {
+          "index.js": ["export const defineConfig = (config) => config;"]
+        }
+      },
+      "5.4.21": {
+        "manifest": {
+          "type": "module",
+          "exports": "./index.js"
+        },
+        "files": {
+          "index.js": ["export const defineConfig = (config) => config;"]
+        }
+      }
+    },
+    "@vitejs/plugin-react": {
+      "3.1.0": {
+        "manifest": {
+          "peerDependencies": {
+            "vite": "^4.1.0-beta.0"
+          }
+        },
+        "files": {
+          "index.js": ["module.exports = () => ({ name: \"vite:react\" });"]
+        }
+      }
+    },
+    "jest": {
+      "28.1.3": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.version = \"28.1.3\";"]
+        }
+      },
+      "29.7.0": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.version = \"29.7.0\";"]
+        }
+      }
+    },
+    "ts-jest": {
+      "28.0.8": {
+        "manifest": {
+          "peerDependencies": {
+            "jest": "^28.0.0"
+          }
+        },
+        "files": {
+          "index.js": ["exports.version = \"28.0.8\";"]
+        }
+      }
+    },
+    "esbuild": {
+      "0.16.17": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.build = async (options) => ({ errors: [], ...(options.incremental && { rebuild: async () => ({ errors: [] }) }) });"
+          ]
+        }
+      },
+      "0.17.19": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.build = async (options) => {",
+            "  if (\"incremental\" in options) throw new Error('Invalid option in build() call: \"incremental\"');",
+            "  return { errors: [] };",
+            "};",
+            "exports.context = async () => ({ rebuild: async () => ({ errors: [] }), dispose: async () => {} });"
+          ]
+        }
+      }
+    },
+    "class-validator": {
+      "0.13.2": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.validateSync = (object, { forbidUnknownValues = false } = {}) =>",
+            "  forbidUnknownValues && object.constructor === Object",
+            "    ? [{ constraints: { unknownValue: \"an unknown value was passed to the validate function\" } }]",
+            "    : [];"
+          ]
+        }
+      },
+      "0.14.1": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.validateSync = (object, { forbidUnknownValues = true } = {}) =>",
+            "  forbidUnknownValues && object.constructor === Object",
+            "    ? [{ constraints: { unknownValue: \"an unknown value was passed to the validate function\" } }]",
+            "    : [];"
+          ]
+        }
+      }
+    },
+    "class-transformer": {
+      "0.3.1": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "const transforms = new Map();",
+            "exports.Transform = (fn) => (target, key) => void transforms.set(target.constructor.name + \".\" + key, fn);",
+            "exports.plainToClass = (Class, obj) => {",
+            "  const out = new Class();",
+            "  for (const [key, value] of Object.entries(obj)) {",
+            "    const fn = transforms.get(Class.name + \".\" + key);",
+            "    out[key] = fn ? fn(value, obj, 0) : value;",
+            "  }",
+            "  return out;",
+            "};"
+          ]
+        }
+      },
+      "0.3.2": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "const transforms = new Map();",
+            "exports.Transform = (fn) => (target, key) => void transforms.set(target.constructor.name + \".\" + key, fn);",
+            "exports.plainToClass = (Class, obj) => {",
+            "  const out = new Class();",
+            "  for (const [key, value] of Object.entries(obj)) {",
+            "    const fn = transforms.get(Class.name + \".\" + key);",
+            "    out[key] = fn ? fn({ value, key, obj, type: 0 }) : value;",
+            "  }",
+            "  return out;",
+            "};"
+          ]
+        }
+      }
+    },
+    "three": {
+      "0.124.0": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.BufferGeometry = class {",
+            "  constructor() {",
+            "    this.attributes = {};",
+            "  }",
+            "};",
+            "exports.Geometry = class {",
+            "  constructor() {",
+            "    this.vertices = [];",
+            "  }",
+            "};"
+          ]
+        }
+      },
+      "0.125.2": {
+        "manifest": {},
+        "files": {
+          "index.js": [
+            "exports.BufferGeometry = class {",
+            "  constructor() {",
+            "    this.attributes = {};",
+            "  }",
+            "};"
+          ]
+        }
+      }
+    },
+    "ms": {
+      "2.0.0": {
+        "manifest": {},
+        "files": {
+          "index.js": ["module.exports = (s) => parseInt(s, 10) * 1000;"]
+        }
+      },
+      "2.1.3": {
+        "manifest": {},
+        "files": {
+          "index.js": ["module.exports = (s) => parseInt(s, 10) * 1000;"]
+        }
+      }
+    },
+    "semver": {
+      "6.3.1": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.gt = (a, b) => a.localeCompare(b, \"en\", { numeric: true }) > 0;"]
+        }
+      },
+      "7.6.3": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.gt = (a, b) => a.localeCompare(b, \"en\", { numeric: true }) > 0;"]
+        }
+      }
+    },
+    "lodash": {
+      "4.17.20": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.chunk = (a, n) => (a.length ? [a.slice(0, n), ...exports.chunk(a.slice(n), n)] : []);"]
+        }
+      },
+      "4.17.21": {
+        "manifest": {},
+        "files": {
+          "index.js": ["exports.chunk = (a, n) => (a.length ? [a.slice(0, n), ...exports.chunk(a.slice(n), n)] : []);"]
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "major-chalk-5",
+      "group": "major-api",
+      "title": "chalk 4 to 5: ESM only",
+      "modeledOn": "https://github.com/chalk/chalk/releases/tag/v5.0.0",
+      "packages": ["chalk@4.1.2", "chalk@5.3.0"],
+      "project": {
+        "dependencies": {
+          "chalk": "^4.1.2"
+        },
+        "files": {
+          "src/label.cjs": ["const chalk = require(\"chalk\");", "exports.label = (s) => chalk.green(s);"],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { label } from \"./src/label.cjs\";",
+            "assert.equal(label(\"ok\"), \"<green>ok</green>\");"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "chalk",
+        "to": "5.3.0"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "chalk": "4.1.2"
+        }
+      },
+      "fix": {
+        "template": "chalk",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-node-fetch-3",
+      "group": "major-api",
+      "title": "node-fetch 2 to 3: ESM only",
+      "modeledOn": "https://github.com/node-fetch/node-fetch/blob/main/docs/v3-UPGRADE-GUIDE.md",
+      "packages": ["node-fetch@2.7.0", "node-fetch@3.3.2"],
+      "project": {
+        "dependencies": {
+          "node-fetch": "^2.7.0"
+        },
+        "files": {
+          "src/ping.cjs": [
+            "const fetch = require(\"node-fetch\");",
+            "exports.ping = async (url) => (await fetch(url)).ok;"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { ping } from \"./src/ping.cjs\";",
+            "assert.equal(await ping(\"http://localhost/\"), true);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "node-fetch",
+        "to": "3.3.2"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "node-fetch": "2.7.0"
+        }
+      },
+      "fix": {
+        "template": "node-fetch",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-uuid-8",
+      "group": "major-api",
+      "title": "uuid 3 to 8: deep imports removed",
+      "modeledOn": "https://github.com/uuidjs/uuid/blob/main/CHANGELOG.md",
+      "packages": ["uuid@3.4.0", "uuid@8.3.2"],
+      "project": {
+        "dependencies": {
+          "uuid": "^3.4.0"
+        },
+        "files": {
+          "src/id.cjs": ["const uuidv4 = require(\"uuid/v4\");", "exports.newId = () => uuidv4();"],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { newId } from \"./src/id.cjs\";",
+            "assert.equal(newId().length, 36);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "uuid",
+        "to": "8.3.2"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "uuid": "3.4.0"
+        }
+      },
+      "fix": {
+        "template": "uuid",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-glob-9",
+      "group": "major-api",
+      "title": "glob 8 to 9: callbacks removed",
+      "modeledOn": "https://github.com/isaacs/node-glob/blob/main/changelog.md",
+      "packages": ["glob@8.1.0", "glob@9.3.5"],
+      "project": {
+        "dependencies": {
+          "glob": "^8.1.0"
+        },
+        "files": {
+          "src/files.cjs": [
+            "const glob = require(\"glob\");",
+            "exports.files = () =>",
+            "  new Promise((resolve, reject) => glob(\"*.js\", (err, found) => (err ? reject(err) : resolve(found))));"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { files } from \"./src/files.cjs\";",
+            "assert.deepEqual(await files(), [\"a.js\", \"b.js\"]);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "glob",
+        "to": "9.3.5"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "glob": "8.1.0"
+        }
+      },
+      "fix": {
+        "template": "glob",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-commander-7",
+      "group": "major-api",
+      "title": "commander 6 to 7: options no longer properties",
+      "modeledOn": "https://github.com/tj/commander.js/releases/tag/v7.0.0",
+      "packages": ["commander@6.2.1", "commander@7.2.0"],
+      "project": {
+        "dependencies": {
+          "commander": "^6.2.1"
+        },
+        "files": {
+          "src/args.cjs": [
+            "const { Command } = require(\"commander\");",
+            "exports.isDebug = (argv) => new Command().option(\"--debug\").parse(argv).debug;"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { isDebug } from \"./src/args.cjs\";",
+            "assert.equal(isDebug([\"node\", \"app\", \"--debug\"]), true);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "commander",
+        "to": "7.2.0"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "commander": "6.2.1"
+        }
+      },
+      "fix": {
+        "template": "commander",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-express-5",
+      "group": "major-api",
+      "title": "express 4 to 5: app.del removed",
+      "modeledOn": "https://expressjs.com/en/guide/migrating-5.html",
+      "packages": ["express@4.21.2", "express@5.1.0"],
+      "project": {
+        "dependencies": {
+          "express": "^4.21.2"
+        },
+        "files": {
+          "src/app.cjs": [
+            "const express = require(\"express\");",
+            "const app = express();",
+            "app.get(\"/users\", () => []);",
+            "app.del(\"/users/:id\", () => null);",
+            "exports.app = app;"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { app } from \"./src/app.cjs\";",
+            "assert.deepEqual(app.routes.map((r) => r.method), [\"GET\", \"DELETE\"]);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "express",
+        "to": "5.1.0"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "express": "4.21.2"
+        }
+      },
+      "fix": {
+        "template": "express",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-joi-16",
+      "group": "major-api",
+      "title": "@hapi/joi 15 to 16: Joi.validate removed",
+      "modeledOn": "https://github.com/hapijs/joi/issues/2037",
+      "packages": ["@hapi/joi@15.1.1", "@hapi/joi@16.1.8"],
+      "project": {
+        "dependencies": {
+          "@hapi/joi": "^15.1.1"
+        },
+        "files": {
+          "src/check.cjs": [
+            "const Joi = require(\"@hapi/joi\");",
+            "exports.isName = (value) => !Joi.validate(value, Joi.string()).error;"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { isName } from \"./src/check.cjs\";",
+            "assert.equal(isName(\"ada\"), true);",
+            "assert.equal(isName(1), false);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "@hapi/joi",
+        "to": "16.1.8"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "@hapi/joi": "15.1.1"
+        }
+      },
+      "fix": {
+        "template": "@hapi/joi",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-mongoose-7",
+      "group": "major-api",
+      "title": "mongoose 6 to 7: callbacks removed",
+      "modeledOn": "https://mongoosejs.com/docs/migrating_to_7.html",
+      "packages": ["mongoose@6.13.8", "mongoose@7.8.6"],
+      "project": {
+        "dependencies": {
+          "mongoose": "^6.13.8"
+        },
+        "files": {
+          "src/users.cjs": [
+            "const User = require(\"mongoose\").model(\"User\");",
+            "exports.find = (name) =>",
+            "  new Promise((resolve, reject) => User.findOne({ name }, (err, doc) => (err ? reject(err) : resolve(doc))));"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { find } from \"./src/users.cjs\";",
+            "assert.deepEqual(await find(\"ada\"), { model: \"User\", name: \"ada\" });"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "mongoose",
+        "to": "7.8.6"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "mongoose": "6.13.8"
+        }
+      },
+      "fix": {
+        "template": "mongoose",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-redis-4",
+      "group": "major-api",
+      "title": "redis 3 to 4: promises and explicit connect",
+      "modeledOn": "https://github.com/redis/node-redis/blob/master/docs/v3-to-v4.md",
+      "packages": ["redis@3.1.2", "redis@4.7.0"],
+      "project": {
+        "dependencies": {
+          "redis": "^3.1.2"
+        },
+        "files": {
+          "src/cache.cjs": [
+            "const client = require(\"redis\").createClient();",
+            "exports.read = (key) =>",
+            "  new Promise((resolve, reject) => client.get(key, (err, value) => (err ? reject(err) : resolve(value))));"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { read } from \"./src/cache.cjs\";",
+            "assert.equal(await read(\"a\"), \"value:a\");"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "redis",
+        "to": "4.7.0"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "redis": "3.1.2"
+        }
+      },
+      "fix": {
+        "template": "redis",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-eslint-9",
+      "group": "major-api",
+      "title": "eslint 8 to 9: useEslintrc removed",
+      "modeledOn": "https://eslint.org/docs/latest/use/migrate-to-9.0.0",
+      "packages": ["eslint@8.57.1", "eslint@9.39.5"],
+      "project": {
+        "files": {
+          "src/lint.cjs": [
+            "const { ESLint } = require(\"eslint\");",
+            "exports.linter = () => new ESLint({ useEslintrc: false });"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { linter } from \"./src/lint.cjs\";",
+            "assert.ok(linter());"
+          ]
+        },
+        "devDependencies": {
+          "eslint": "^8.57.1"
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "eslint",
+        "to": "9.39.5"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "eslint": "8.57.1"
+        }
+      },
+      "fix": {
+        "template": "eslint",
+        "expectFixed": false,
+        "gap": "The bundled ESLint template only lists manual steps, so it changes no code."
+      }
+    },
+    {
+      "id": "major-zod-4",
+      "group": "major-api",
+      "title": "zod 3 to 4: one-argument z.record removed",
+      "modeledOn": "https://zod.dev/v4/changelog",
+      "packages": ["zod@3.25.76", "zod@4.3.6"],
+      "project": {
+        "dependencies": {
+          "zod": "^3.25.76"
+        },
+        "files": {
+          "src/schema.mjs": ["import { z } from \"zod\";", "export const Labels = z.record(z.string());"],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { Labels } from \"./src/schema.mjs\";",
+            "assert.deepEqual(Labels.parse({ a: \"b\" }), { a: \"b\" });"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "zod",
+        "to": "4.3.6"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "zod": "3.25.76"
+        }
+      },
+      "fix": {
+        "template": "zod",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "major-vue-3-data-object",
+      "group": "major-api",
+      "title": "vue 2 to 3: data must be a function",
+      "modeledOn": "https://v3-migration.vuejs.org/breaking-changes/data-option.html",
+      "packages": ["vue@2.7.16", "vue@3.5.47"],
+      "project": {
+        "dependencies": {
+          "vue": "^2.7.16"
+        },
+        "files": {
+          "src/main.mjs": [
+            "import Vue from \"vue\";",
+            "export const vm = new Vue({ data: { message: \"hi\" } }).$mount(\"#app\");"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { vm } from \"./src/main.mjs\";",
+            "assert.equal(vm.message, \"hi\");"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "vue",
+        "to": "3.5.47"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "vue": "2.7.16"
+        }
+      },
+      "fix": {
+        "template": "vue",
+        "expectFixed": false,
+        "gap": "The bundled Vue template rewrites `new Vue` but leaves `data: { ... }` as an object, which Vue 3 rejects."
+      }
+    },
+    {
+      "id": "template-react-render",
+      "group": "template-fix",
+      "title": "react-dom 18 to 19: ReactDOM.render",
+      "modeledOn": "https://react.dev/blog/2024/04/25/react-19-upgrade-guide",
+      "packages": ["react@18.3.1", "react@19.3.1", "react-dom@18.3.1", "react-dom@19.3.1"],
+      "project": {
+        "dependencies": {
+          "react-dom": "^18.3.1"
+        },
+        "files": {
+          "src/main.mjs": [
+            "import { createElement as h } from \"react\";",
+            "import ReactDOM from \"react-dom\";",
+            "export const start = (container) => ReactDOM.render(h(\"p\", null, \"hi\"), container);"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { start } from \"./src/main.mjs\";",
+            "const container = {};",
+            "start(container);",
+            "assert.equal(container.innerHTML, \"<p>hi</p>\");"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "react-dom",
+        "to": "19.3.1"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "react-dom": "18.3.1",
+          "react": "18.3.1"
+        }
+      },
+      "fix": {
+        "template": "react",
+        "expectFixed": true
+      }
+    },
+    {
+      "id": "template-react-hydrate",
+      "group": "template-fix",
+      "title": "react-dom 18 to 19: ReactDOM.hydrate",
+      "modeledOn": "https://react.dev/blog/2024/04/25/react-19-upgrade-guide",
+      "packages": ["react@18.3.1", "react@19.3.1", "react-dom@18.3.1", "react-dom@19.3.1"],
+      "project": {
+        "dependencies": {
+          "react-dom": "^18.3.1"
+        },
+        "files": {
+          "src/client.mjs": [
+            "import { createElement as h } from \"react\";",
+            "import ReactDOM from \"react-dom\";",
+            "export function resume(container) {",
+            "  ReactDOM.hydrate(h(\"p\", null, \"hi\"), container);",
+            "}"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { resume } from \"./src/client.mjs\";",
+            "const container = { innerHTML: \"<p>hi</p>\" };",
+            "resume(container);",
+            "assert.equal(container.hydrated, true);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "react-dom",
+        "to": "19.3.1"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "react-dom": "18.3.1",
+          "react": "18.3.1"
+        }
+      },
+      "fix": {
+        "template": "react",
+        "expectFixed": true
+      }
+    },
+    {
+      "id": "template-react-both-calls",
+      "group": "template-fix",
+      "title": "react-dom 18 to 19: render and hydrate in one file",
+      "modeledOn": "https://react.dev/blog/2024/04/25/react-19-upgrade-guide",
+      "packages": ["react@18.3.1", "react@19.3.1", "react-dom@18.3.1", "react-dom@19.3.1"],
+      "project": {
+        "dependencies": {
+          "react": "^18.3.1",
+          "react-dom": "^18.3.1"
+        },
+        "files": {
+          "src/entry.mjs": [
+            "import { createElement as h } from \"react\";",
+            "import ReactDOM from \"react-dom\";",
+            "const App = () => h(\"main\", null, h(\"p\", null, \"hi\"));",
+            "export const boot = (container) =>",
+            "  container.innerHTML ? ReactDOM.hydrate(App(), container) : ReactDOM.render(App(), container);"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { boot } from \"./src/entry.mjs\";",
+            "const container = {};",
+            "boot(container);",
+            "assert.equal(container.innerHTML, \"<main><p>hi</p></main>\");",
+            "boot(container);",
+            "assert.equal(container.hydrated, true);"
+          ]
+        },
+        "npmrc": ["legacy-peer-deps=true"]
+      },
+      "run": {
+        "mode": "single",
+        "package": "react-dom",
+        "to": "19.3.1"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "react-dom": "18.3.1",
+          "react": "18.3.1"
+        }
+      },
+      "fix": {
+        "template": "react",
+        "expectFixed": true
+      }
+    },
+    {
+      "id": "template-react-two-files",
+      "group": "template-fix",
+      "title": "react-dom 18 to 19: render in two files",
+      "modeledOn": "https://react.dev/blog/2024/04/25/react-19-upgrade-guide",
+      "packages": ["react@18.3.1", "react@19.3.1", "react-dom@18.3.1", "react-dom@19.3.1"],
+      "project": {
+        "dependencies": {
+          "react": "^18.3.1",
+          "react-dom": "^18.3.1"
+        },
+        "files": {
+          "src/app.mjs": [
+            "import { createElement as h } from \"react\";",
+            "import ReactDOM from \"react-dom\";",
+            "export const app = (el) => ReactDOM.render(h(\"h1\", null, \"app\"), el);"
+          ],
+          "src/widgets/badge.mjs": [
+            "import { createElement as h } from \"react\";",
+            "import ReactDOM from \"react-dom\";",
+            "export const badge = (el, count) => {",
+            "  ReactDOM.render(",
+            "    h(\"b\", null, String(count)),",
+            "    el",
+            "  );",
+            "};"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { app } from \"./src/app.mjs\";",
+            "import { badge } from \"./src/widgets/badge.mjs\";",
+            "const [a, b] = [{}, {}];",
+            "app(a);",
+            "badge(b, 3);",
+            "assert.deepEqual([a.innerHTML, b.innerHTML], [\"<h1>app</h1>\", \"<b>3</b>\"]);"
+          ]
+        },
+        "npmrc": ["legacy-peer-deps=true"]
+      },
+      "run": {
+        "mode": "single",
+        "package": "react-dom",
+        "to": "19.3.1"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "react-dom": "18.3.1",
+          "react": "18.3.1"
+        }
+      },
+      "fix": {
+        "template": "react",
+        "expectFixed": true
+      }
+    },
+    {
+      "id": "template-vue-single-quotes",
+      "group": "template-fix",
+      "title": "vue 2 to 3: new Vue, single quotes",
+      "modeledOn": "https://v3-migration.vuejs.org/breaking-changes/global-api.html",
+      "packages": ["vue@2.7.16", "vue@3.5.47"],
+      "project": {
+        "dependencies": {
+          "vue": "^2.7.16"
+        },
+        "files": {
+          "src/main.mjs": [
+            "import Vue from 'vue'",
+            "",
+            "export const vm = new Vue({",
+            "  data: () => ({ message: 'hi' }),",
+            "}).$mount('#app')"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { vm } from \"./src/main.mjs\";",
+            "assert.equal(vm.message, \"hi\");"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "vue",
+        "to": "3.5.47"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "vue": "2.7.16"
+        }
+      },
+      "fix": {
+        "template": "vue",
+        "expectFixed": true
+      }
+    },
+    {
+      "id": "template-vue-double-quotes",
+      "group": "template-fix",
+      "title": "vue 2 to 3: new Vue, double quotes",
+      "modeledOn": "https://v3-migration.vuejs.org/breaking-changes/global-api.html",
+      "packages": ["vue@2.7.16", "vue@3.5.47"],
+      "project": {
+        "dependencies": {
+          "vue": "^2.7.16"
+        },
+        "files": {
+          "src/main.mjs": [
+            "import Vue from \"vue\";",
+            "",
+            "const options = {",
+            "  data() {",
+            "    return { message: \"hi\" };",
+            "  },",
+            "};",
+            "export const vm = new Vue(options).$mount(\"#app\");"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { vm } from \"./src/main.mjs\";",
+            "assert.equal(vm.message, \"hi\");"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "vue",
+        "to": "3.5.47"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "vue": "2.7.16"
+        }
+      },
+      "fix": {
+        "template": "vue",
+        "expectFixed": true
+      }
+    },
+    {
+      "id": "template-vue-separate-mount",
+      "group": "template-fix",
+      "title": "vue 2 to 3: mounted in a later statement",
+      "modeledOn": "https://v3-migration.vuejs.org/breaking-changes/global-api.html",
+      "packages": ["vue@2.7.16", "vue@3.5.47"],
+      "project": {
+        "dependencies": {
+          "vue": "^2.7.16"
+        },
+        "files": {
+          "src/main.mjs": [
+            "import Vue from \"vue\";",
+            "",
+            "const app = new Vue({",
+            "  data: () => ({ message: \"hi\" }),",
+            "  methods: { greet: (name) => \"hi \" + name },",
+            "});",
+            "export const vm = app.$mount(\"#app\");"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { vm } from \"./src/main.mjs\";",
+            "assert.equal(vm.message, \"hi\");",
+            "assert.equal(vm.greet(\"ada\"), \"hi ada\");"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "vue",
+        "to": "3.5.47"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "vue": "2.7.16"
+        }
+      },
+      "fix": {
+        "template": "vue",
+        "expectFixed": true
+      }
+    },
+    {
+      "id": "template-vue-two-apps",
+      "group": "template-fix",
+      "title": "vue 2 to 3: two apps in two files",
+      "modeledOn": "https://v3-migration.vuejs.org/breaking-changes/global-api.html",
+      "packages": ["vue@2.7.16", "vue@3.5.47"],
+      "project": {
+        "dependencies": {
+          "vue": "^2.7.16"
+        },
+        "files": {
+          "src/main.mjs": [
+            "import Vue from \"vue\";",
+            "export const vm = new Vue({ data: () => ({ message: \"hi\" }) }).$mount(\"#app\");"
+          ],
+          "src/admin.mjs": [
+            "import Vue from 'vue'",
+            "export const admin = new Vue({ data: () => ({ role: 'admin' }) }).$mount('#admin')"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { vm } from \"./src/main.mjs\";",
+            "import { admin } from \"./src/admin.mjs\";",
+            "assert.deepEqual([vm.message, admin.role], [\"hi\", \"admin\"]);",
+            "assert.deepEqual([vm.$el, admin.$el], [\"#app\", \"#admin\"]);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "vue",
+        "to": "3.5.47"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "vue": "2.7.16"
+        }
+      },
+      "fix": {
+        "template": "vue",
+        "expectFixed": true
+      }
+    },
+    {
+      "id": "peer-react-alone",
+      "group": "peer",
+      "title": "react 19 while react-dom stays on 18: npm accepts it",
+      "modeledOn": "https://react.dev/blog/2024/04/25/react-19-upgrade-guide",
+      "packages": ["react@18.3.1", "react@19.3.1", "react-dom@18.3.1", "react-dom@19.3.1"],
+      "project": {
+        "dependencies": {
+          "react": "^18.3.1",
+          "react-dom": "^18.3.1"
+        },
+        "files": {
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "assert.ok(await import(\"react\"));",
+            "assert.ok(await import(\"react-dom\"));"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "react",
+        "to": "19.3.1"
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "react": "19.3.1",
+          "react-dom": "18.3.1"
+        },
+        "output": "may conflict with installed peers",
+        "gap": "npm installs this mismatched pair with only a warning. `upshift upgrade <package>` also warns but keeps the upgrade if tests pass. `upgrade --all --isolate` reverts this kind of conflict."
+      }
+    },
+    {
+      "id": "peer-react-dom-alone",
+      "group": "peer",
+      "title": "react-dom 19 while react stays on 18: npm refuses it",
+      "modeledOn": "https://react.dev/blog/2024/04/25/react-19-upgrade-guide",
+      "packages": ["react@18.3.1", "react@19.3.1", "react-dom@18.3.1", "react-dom@19.3.1"],
+      "project": {
+        "dependencies": {
+          "react": "^18.3.1",
+          "react-dom": "^18.3.1"
+        },
+        "files": {
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "assert.ok(await import(\"react\"));",
+            "assert.ok(await import(\"react-dom\"));"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "react-dom",
+        "to": "19.3.1"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "react": "18.3.1",
+          "react-dom": "18.3.1"
+        }
+      }
+    },
+    {
+      "id": "peer-angular-common-alone",
+      "group": "peer",
+      "title": "@angular/common 17 while core stays on 16: npm refuses it",
+      "modeledOn": "https://www.npmjs.com/package/@angular/common/v/17.3.12",
+      "packages": [
+        "@angular/core@16.2.12",
+        "@angular/core@17.3.12",
+        "@angular/common@17.3.12",
+        "@angular/common@16.2.12"
+      ],
+      "project": {
+        "dependencies": {
+          "@angular/core": "^16.2.12",
+          "@angular/common": "^16.2.12"
+        },
+        "files": {
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "assert.ok(await import(\"@angular/core\"));",
+            "assert.ok(await import(\"@angular/common\"));"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "@angular/common",
+        "to": "17.3.12"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "@angular/core": "16.2.12",
+          "@angular/common": "16.2.12"
+        }
+      }
+    },
+    {
+      "id": "peer-typescript-eslint-8",
+      "group": "peer",
+      "title": "@typescript-eslint/parser 8 with eslint 7: npm refuses it",
+      "modeledOn": "https://www.npmjs.com/package/@typescript-eslint/parser/v/8.58.1",
+      "packages": [
+        "eslint@8.57.1",
+        "eslint@9.39.5",
+        "eslint@7.32.0",
+        "@typescript-eslint/parser@6.21.0",
+        "@typescript-eslint/parser@8.58.1"
+      ],
+      "project": {
+        "dependencies": {
+          "eslint": "^7.32.0",
+          "@typescript-eslint/parser": "^6.21.0"
+        },
+        "files": {
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "assert.ok(await import(\"eslint\"));",
+            "assert.ok(await import(\"@typescript-eslint/parser\"));"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "@typescript-eslint/parser",
+        "to": "8.58.1"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "eslint": "7.32.0",
+          "@typescript-eslint/parser": "6.21.0"
+        }
+      }
+    },
+    {
+      "id": "peer-batch-stripe-js-6",
+      "group": "peer",
+      "title": "batch --isolate: @stripe/stripe-js 6 outside react-stripe-js 3.1's range",
+      "modeledOn": "https://www.npmjs.com/package/@stripe/react-stripe-js/v/3.1.0",
+      "packages": ["@stripe/stripe-js@5.10.0", "@stripe/stripe-js@6.0.0", "@stripe/react-stripe-js@3.1.0"],
+      "project": {
+        "dependencies": {
+          "@stripe/stripe-js": "^5.10.0",
+          "@stripe/react-stripe-js": "^3.1.0"
+        },
+        "files": {
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "assert.ok(await import(\"@stripe/stripe-js\"));",
+            "assert.ok(await import(\"@stripe/react-stripe-js\"));"
+          ]
+        }
+      },
+      "run": {
+        "mode": "batch",
+        "flags": ["--all", "--isolate"],
+        "targets": {
+          "@stripe/stripe-js": "6.0.0"
+        }
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "@stripe/stripe-js": "5.10.0",
+          "@stripe/react-stripe-js": "3.1.0"
+        },
+        "stages": {
+          "@stripe/stripe-js": "peer"
+        }
+      }
+    },
+    {
+      "id": "peer-batch-vite-5",
+      "group": "peer",
+      "title": "batch --isolate: vite 5 outside @vitejs/plugin-react 3's range",
+      "modeledOn": "https://www.npmjs.com/package/@vitejs/plugin-react/v/3.1.0",
+      "packages": ["vite@4.5.14", "vite@5.4.21", "@vitejs/plugin-react@3.1.0"],
+      "project": {
+        "dependencies": {
+          "vite": "^4.5.14",
+          "@vitejs/plugin-react": "^3.1.0"
+        },
+        "files": {
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "assert.ok(await import(\"vite\"));",
+            "assert.ok(await import(\"@vitejs/plugin-react\"));"
+          ]
+        }
+      },
+      "run": {
+        "mode": "batch",
+        "flags": ["--all", "--isolate"],
+        "targets": {
+          "vite": "5.4.21"
+        }
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "vite": "4.5.14",
+          "@vitejs/plugin-react": "3.1.0"
+        },
+        "stages": {
+          "vite": "peer"
+        }
+      }
+    },
+    {
+      "id": "peer-batch-isolate-mixed",
+      "group": "peer",
+      "title": "batch --isolate: jest 29 outside ts-jest 28's range reverted, ms kept",
+      "modeledOn": "https://www.npmjs.com/package/ts-jest/v/28.0.8",
+      "packages": ["jest@28.1.3", "jest@29.7.0", "ts-jest@28.0.8", "ms@2.0.0", "ms@2.1.3"],
+      "project": {
+        "dependencies": {
+          "jest": "^28.1.3",
+          "ts-jest": "^28.0.8",
+          "ms": "^2.0.0"
+        },
+        "files": {
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "assert.ok(await import(\"jest\"));",
+            "assert.ok(await import(\"ts-jest\"));",
+            "assert.ok(await import(\"ms\"));"
+          ]
+        }
+      },
+      "run": {
+        "mode": "batch",
+        "flags": ["--all", "--isolate"],
+        "targets": {
+          "jest": "29.7.0",
+          "ms": "2.1.3"
+        }
+      },
+      "expect": {
+        "outcome": "partial",
+        "installed": {
+          "jest": "28.1.3",
+          "ts-jest": "28.0.8",
+          "ms": "2.1.3"
+        },
+        "declared": {
+          "jest": "dependencies ^28.1.3"
+        },
+        "stages": {
+          "jest": "peer"
+        }
+      }
+    },
+    {
+      "id": "peer-batch-legacy-peer-deps",
+      "group": "peer",
+      "title": "batch --isolate: vue 3 accepted by legacy-peer-deps despite vuex 3",
+      "modeledOn": "https://www.npmjs.com/package/vuex/v/3.6.2",
+      "packages": ["vue@2.7.16", "vue@3.5.47", "vuex@3.6.2"],
+      "project": {
+        "dependencies": {
+          "vue": "^2.7.16",
+          "vuex": "^3.6.2"
+        },
+        "files": {
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "assert.ok(await import(\"vue\"));",
+            "assert.ok(await import(\"vuex\"));"
+          ]
+        },
+        "npmrc": ["legacy-peer-deps=true"]
+      },
+      "run": {
+        "mode": "batch",
+        "flags": ["--all", "--isolate"],
+        "targets": {
+          "vue": "3.5.47"
+        }
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "vue": "2.7.16",
+          "vuex": "3.6.2"
+        },
+        "stages": {
+          "vue": "peer"
+        }
+      }
+    },
+    {
+      "id": "lock-v1",
+      "group": "lockfile",
+      "title": "lockfileVersion 1",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/configuring-npm/package-lock-json",
+      "packages": ["commander@6.2.1", "commander@7.2.0"],
+      "project": {
+        "dependencies": {
+          "commander": "^6.2.1"
+        },
+        "files": {
+          "src/args.cjs": [
+            "const { Command } = require(\"commander\");",
+            "exports.isDebug = (argv) => new Command().option(\"--debug\").parse(argv).debug;"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { isDebug } from \"./src/args.cjs\";",
+            "assert.equal(isDebug([\"node\", \"app\", \"--debug\"]), true);"
+          ]
+        },
+        "lockfile": "v1"
+      },
+      "run": {
+        "mode": "single",
+        "package": "commander",
+        "to": "7.2.0"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "commander": "6.2.1"
+        }
+      }
+    },
+    {
+      "id": "lock-v2",
+      "group": "lockfile",
+      "title": "lockfileVersion 2",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/configuring-npm/package-lock-json",
+      "packages": ["@hapi/joi@15.1.1", "@hapi/joi@16.1.8"],
+      "project": {
+        "dependencies": {
+          "@hapi/joi": "^15.1.1"
+        },
+        "files": {
+          "src/check.cjs": [
+            "const Joi = require(\"@hapi/joi\");",
+            "exports.isName = (value) => !Joi.validate(value, Joi.string()).error;"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { isName } from \"./src/check.cjs\";",
+            "assert.equal(isName(\"ada\"), true);",
+            "assert.equal(isName(1), false);"
+          ]
+        },
+        "lockfile": "v2"
+      },
+      "run": {
+        "mode": "single",
+        "package": "@hapi/joi",
+        "to": "16.1.8"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "@hapi/joi": "15.1.1"
+        }
+      }
+    },
+    {
+      "id": "lock-v3",
+      "group": "lockfile",
+      "title": "lockfileVersion 3",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/configuring-npm/package-lock-json",
+      "packages": ["esbuild@0.16.17", "esbuild@0.17.19"],
+      "project": {
+        "dependencies": {
+          "esbuild": "^0.16.17"
+        },
+        "files": {
+          "src/build.cjs": [
+            "const esbuild = require(\"esbuild\");",
+            "exports.start = () => esbuild.build({ entryPoints: [\"a.js\"], incremental: true });"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { start } from \"./src/build.cjs\";",
+            "assert.deepEqual(await (await start()).rebuild(), { errors: [] });"
+          ]
+        },
+        "lockfile": "v3"
+      },
+      "run": {
+        "mode": "single",
+        "package": "esbuild",
+        "to": "0.17.19"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "esbuild": "0.16.17"
+        }
+      }
+    },
+    {
+      "id": "lock-none",
+      "group": "lockfile",
+      "title": "no lockfile",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/configuring-npm/package-lock-json",
+      "packages": ["glob@8.0.3", "glob@8.1.0", "glob@9.3.5"],
+      "project": {
+        "dependencies": {
+          "glob": "^8.0.3"
+        },
+        "files": {
+          "src/files.cjs": [
+            "const glob = require(\"glob\");",
+            "exports.files = () =>",
+            "  new Promise((resolve, reject) => glob(\"*.js\", (err, found) => (err ? reject(err) : resolve(found))));"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { files } from \"./src/files.cjs\";",
+            "assert.deepEqual(await files(), [\"a.js\", \"b.js\"]);"
+          ]
+        },
+        "lockfile": "none"
+      },
+      "run": {
+        "mode": "single",
+        "package": "glob",
+        "to": "9.3.5"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "glob": "8.1.0"
+        },
+        "installedDrift": true,
+        "gap": "With no lockfile there is no record of the exact version installed before (8.0.3). The project files are restored exactly, but npm reinstalls the newest version in range (8.1.0)."
+      }
+    },
+    {
+      "id": "lock-crlf",
+      "group": "lockfile",
+      "title": "CRLF line endings",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/configuring-npm/package-lock-json",
+      "packages": ["mongoose@6.13.8", "mongoose@7.8.6"],
+      "project": {
+        "dependencies": {
+          "mongoose": "^6.13.8"
+        },
+        "files": {
+          "src/users.cjs": [
+            "const User = require(\"mongoose\").model(\"User\");",
+            "exports.find = (name) =>",
+            "  new Promise((resolve, reject) => User.findOne({ name }, (err, doc) => (err ? reject(err) : resolve(doc))));"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { find } from \"./src/users.cjs\";",
+            "assert.deepEqual(await find(\"ada\"), { model: \"User\", name: \"ada\" });"
+          ]
+        },
+        "lockfile": "crlf"
+      },
+      "run": {
+        "mode": "single",
+        "package": "mongoose",
+        "to": "7.8.6"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "mongoose": "6.13.8"
+        }
+      }
+    },
+    {
+      "id": "lock-no-final-newline",
+      "group": "lockfile",
+      "title": "no newline at end of file",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/configuring-npm/package-lock-json",
+      "packages": ["eslint@8.57.1", "eslint@9.39.5"],
+      "project": {
+        "files": {
+          "src/lint.cjs": [
+            "const { ESLint } = require(\"eslint\");",
+            "exports.linter = () => new ESLint({ useEslintrc: false });"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { linter } from \"./src/lint.cjs\";",
+            "assert.ok(linter());"
+          ]
+        },
+        "devDependencies": {
+          "eslint": "^8.57.1"
+        },
+        "lockfile": "no-final-newline"
+      },
+      "run": {
+        "mode": "single",
+        "package": "eslint",
+        "to": "9.39.5"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "eslint": "8.57.1"
+        }
+      }
+    },
+    {
+      "id": "lock-shrinkwrap",
+      "group": "lockfile",
+      "title": "npm-shrinkwrap.json",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/configuring-npm/npm-shrinkwrap-json",
+      "packages": ["express@4.21.2", "express@5.1.0"],
+      "project": {
+        "dependencies": {
+          "express": "^4.21.2"
+        },
+        "files": {
+          "src/app.cjs": [
+            "const express = require(\"express\");",
+            "const app = express();",
+            "app.get(\"/users\", () => []);",
+            "app.del(\"/users/:id\", () => null);",
+            "exports.app = app;"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { app } from \"./src/app.cjs\";",
+            "assert.deepEqual(app.routes.map((r) => r.method), [\"GET\", \"DELETE\"]);"
+          ]
+        },
+        "lockfile": "shrinkwrap"
+      },
+      "run": {
+        "mode": "single",
+        "package": "express",
+        "to": "5.1.0"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "express": "4.21.2"
+        }
+      }
+    },
+    {
+      "id": "lock-workspace-root",
+      "group": "lockfile",
+      "title": "workspace package, lockfile at the root",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/using-npm/workspaces",
+      "packages": ["uuid@3.4.0", "uuid@8.3.2"],
+      "project": {
+        "dependencies": {
+          "uuid": "^3.4.0"
+        },
+        "files": {
+          "src/id.cjs": ["const uuidv4 = require(\"uuid/v4\");", "exports.newId = () => uuidv4();"],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { newId } from \"./src/id.cjs\";",
+            "assert.equal(newId().length, 36);"
+          ]
+        },
+        "workspace": "packages/api"
+      },
+      "run": {
+        "mode": "single",
+        "package": "uuid",
+        "to": "8.3.2"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "uuid": "3.4.0"
+        }
+      }
+    },
+    {
+      "id": "unverified-no-test-script",
+      "group": "unverified",
+      "title": "scripts without test; the upgrade breaks the app",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/commands/npm-test",
+      "packages": ["chalk@4.1.2", "chalk@5.3.0"],
+      "project": {
+        "dependencies": {
+          "chalk": "^4.1.2"
+        },
+        "files": {
+          "src/label.cjs": ["const chalk = require(\"chalk\");", "exports.label = (s) => chalk.green(s);"]
+        },
+        "scripts": {
+          "build": "node src/label.cjs"
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "chalk",
+        "to": "5.3.0"
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "chalk": "5.3.0"
+        }
+      }
+    },
+    {
+      "id": "unverified-no-scripts",
+      "group": "unverified",
+      "title": "no scripts at all",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/commands/npm-test",
+      "packages": ["ms@2.0.0", "ms@2.1.3"],
+      "project": {
+        "dependencies": {
+          "ms": "^2.0.0"
+        },
+        "files": {
+          "src/wait.cjs": ["const ms = require(\"ms\");", "exports.wait = ms(\"2s\");"]
+        },
+        "scripts": null
+      },
+      "run": {
+        "mode": "single",
+        "package": "ms",
+        "to": "2.1.3"
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "ms": "2.1.3"
+        }
+      }
+    },
+    {
+      "id": "unverified-empty-script",
+      "group": "unverified",
+      "title": "empty test script",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/commands/npm-test",
+      "packages": ["semver@6.3.1", "semver@7.6.3"],
+      "project": {
+        "dependencies": {
+          "semver": "^6.3.1"
+        },
+        "files": {
+          "src/newer.cjs": ["const semver = require(\"semver\");", "exports.newer = (a, b) => semver.gt(a, b);"]
+        },
+        "scripts": {
+          "test": ""
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "semver",
+        "to": "7.6.3"
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "semver": "7.6.3"
+        }
+      }
+    },
+    {
+      "id": "unverified-npm-placeholder",
+      "group": "unverified",
+      "title": "npm init placeholder script",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/commands/npm-init",
+      "packages": ["ms@2.0.0", "ms@2.1.3"],
+      "project": {
+        "dependencies": {
+          "ms": "^2.0.0"
+        },
+        "files": {
+          "src/wait.cjs": ["const ms = require(\"ms\");", "exports.wait = ms(\"2s\");"]
+        },
+        "scripts": {
+          "test": "echo \"Error: no test specified\" && exit 1"
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "ms",
+        "to": "2.1.3"
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "ms": "2.1.3"
+        }
+      }
+    },
+    {
+      "id": "unverified-skip-tests",
+      "group": "unverified",
+      "title": "--skip-tests; the skipped test would fail",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/commands/npm-test",
+      "packages": ["express@4.21.2", "express@5.1.0"],
+      "project": {
+        "dependencies": {
+          "express": "^4.21.2"
+        },
+        "files": {
+          "src/app.cjs": [
+            "const express = require(\"express\");",
+            "const app = express();",
+            "app.get(\"/users\", () => []);",
+            "app.del(\"/users/:id\", () => null);",
+            "exports.app = app;"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { app } from \"./src/app.cjs\";",
+            "assert.deepEqual(app.routes.map((r) => r.method), [\"GET\", \"DELETE\"]);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "express",
+        "to": "5.1.0",
+        "flags": ["--skip-tests"]
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "express": "5.1.0"
+        }
+      }
+    },
+    {
+      "id": "unverified-batch",
+      "group": "unverified",
+      "title": "batch upgrade with no test script",
+      "modeledOn": "https://docs.npmjs.com/cli/v10/commands/npm-test",
+      "packages": ["ms@2.0.0", "ms@2.1.3"],
+      "project": {
+        "dependencies": {
+          "ms": "^2.0.0"
+        },
+        "files": {
+          "src/wait.cjs": ["const ms = require(\"ms\");", "exports.wait = ms(\"2s\");"]
+        },
+        "scripts": {
+          "build": "node src/wait.cjs"
+        }
+      },
+      "run": {
+        "mode": "batch",
+        "flags": ["--all-minor"],
+        "targets": {
+          "ms": "2.1.3"
+        }
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "ms": "2.1.3"
+        }
+      }
+    },
+    {
+      "id": "minor-esbuild-0.17",
+      "group": "breaking-minor",
+      "title": "esbuild 0.16 to 0.17: incremental removed",
+      "modeledOn": "https://github.com/evanw/esbuild/releases/tag/v0.17.0",
+      "packages": ["esbuild@0.16.17", "esbuild@0.17.19"],
+      "project": {
+        "dependencies": {
+          "esbuild": "^0.16.17"
+        },
+        "files": {
+          "src/build.cjs": [
+            "const esbuild = require(\"esbuild\");",
+            "exports.start = () => esbuild.build({ entryPoints: [\"a.js\"], incremental: true });"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { start } from \"./src/build.cjs\";",
+            "assert.deepEqual(await (await start()).rebuild(), { errors: [] });"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "esbuild",
+        "to": "0.17.19"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "esbuild": "0.16.17"
+        }
+      },
+      "fix": {
+        "template": "esbuild",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "minor-class-validator-0.14",
+      "group": "breaking-minor",
+      "title": "class-validator 0.13 to 0.14: unknown values rejected",
+      "modeledOn": "https://github.com/typestack/class-validator/blob/develop/CHANGELOG.md",
+      "packages": ["class-validator@0.13.2", "class-validator@0.14.1"],
+      "project": {
+        "dependencies": {
+          "class-validator": "^0.13.2"
+        },
+        "files": {
+          "src/validate.cjs": [
+            "const { validateSync } = require(\"class-validator\");",
+            "exports.errors = (body) => validateSync(body);"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { errors } from \"./src/validate.cjs\";",
+            "assert.deepEqual(errors({ name: \"ada\" }), []);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "class-validator",
+        "to": "0.14.1"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "class-validator": "0.13.2"
+        }
+      },
+      "fix": {
+        "template": "class-validator",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "minor-class-transformer-0.3.2",
+      "group": "breaking-minor",
+      "title": "class-transformer 0.3.1 to 0.3.2: Transform signature changed in a patch",
+      "modeledOn": "https://github.com/typestack/class-transformer/blob/develop/CHANGELOG.md",
+      "packages": ["class-transformer@0.3.1", "class-transformer@0.3.2"],
+      "project": {
+        "dependencies": {
+          "class-transformer": "^0.3.1"
+        },
+        "files": {
+          "src/user.cjs": [
+            "const { Transform, plainToClass } = require(\"class-transformer\");",
+            "class User {}",
+            "Transform((value) => value.trim())(User.prototype, \"name\");",
+            "exports.toUser = (body) => plainToClass(User, body);"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { toUser } from \"./src/user.cjs\";",
+            "assert.equal(toUser({ name: \" ada \" }).name, \"ada\");"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "class-transformer",
+        "to": "0.3.2"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "class-transformer": "0.3.1"
+        }
+      },
+      "fix": {
+        "template": "class-transformer",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "minor-three-0.125",
+      "group": "breaking-minor",
+      "title": "three 0.124 to 0.125: Geometry removed",
+      "modeledOn": "https://github.com/mrdoob/three.js/wiki/Migration-Guide",
+      "packages": ["three@0.124.0", "three@0.125.2"],
+      "project": {
+        "dependencies": {
+          "three": "^0.124.0"
+        },
+        "files": {
+          "src/mesh.cjs": [
+            "const THREE = require(\"three\");",
+            "exports.points = () => new THREE.Geometry().vertices;"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { points } from \"./src/mesh.cjs\";",
+            "assert.deepEqual(points(), []);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "three",
+        "to": "0.125.2"
+      },
+      "expect": {
+        "outcome": "rolled_back",
+        "installed": {
+          "three": "0.124.0"
+        }
+      },
+      "fix": {
+        "template": "three",
+        "expectFixed": false
+      }
+    },
+    {
+      "id": "control-patch",
+      "group": "control",
+      "title": "ms 2.0 to 2.1",
+      "modeledOn": "https://github.com/vercel/ms/releases/tag/2.1.3",
+      "packages": ["ms@2.0.0", "ms@2.1.3"],
+      "project": {
+        "dependencies": {
+          "ms": "^2.0.0"
+        },
+        "files": {
+          "src/wait.cjs": ["const ms = require(\"ms\");", "exports.wait = ms(\"2s\");"],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { wait } from \"./src/wait.cjs\";",
+            "assert.equal(wait, 2000);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "ms",
+        "to": "2.1.3"
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "ms": "2.1.3"
+        },
+        "declared": {
+          "ms": "dependencies ^2.1.3"
+        }
+      }
+    },
+    {
+      "id": "control-major-unaffected",
+      "group": "control",
+      "title": "semver 6 to 7, code not affected",
+      "modeledOn": "https://github.com/npm/node-semver/blob/main/CHANGELOG.md",
+      "packages": ["semver@6.3.1", "semver@7.6.3"],
+      "project": {
+        "dependencies": {
+          "semver": "^6.3.1"
+        },
+        "files": {
+          "src/newer.cjs": ["const semver = require(\"semver\");", "exports.newer = (a, b) => semver.gt(a, b);"],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import { newer } from \"./src/newer.cjs\";",
+            "assert.equal(newer(\"1.10.0\", \"1.9.0\"), true);"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "semver",
+        "to": "7.6.3"
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "semver": "7.6.3"
+        },
+        "declared": {
+          "semver": "dependencies ^7.6.3"
+        }
+      }
+    },
+    {
+      "id": "control-exact-dev-pin",
+      "group": "control",
+      "title": "vite 4 to 5, exact devDependency pin stays exact",
+      "modeledOn": "https://vite.dev/guide/migration",
+      "packages": ["vite@4.5.14", "vite@5.4.21"],
+      "project": {
+        "devDependencies": {
+          "vite": "4.5.14"
+        },
+        "files": {
+          "vite.config.mjs": [
+            "import { defineConfig } from \"vite\";",
+            "export default defineConfig({ base: \"/app/\" });"
+          ],
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "import config from \"./vite.config.mjs\";",
+            "assert.equal(config.base, \"/app/\");"
+          ]
+        }
+      },
+      "run": {
+        "mode": "single",
+        "package": "vite",
+        "to": "5.4.21"
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "vite": "5.4.21"
+        },
+        "declared": {
+          "vite": "devDependencies 5.4.21"
+        }
+      }
+    },
+    {
+      "id": "control-batch-minor",
+      "group": "control",
+      "title": "batch --all-minor with two safe upgrades",
+      "modeledOn": "https://github.com/lodash/lodash/releases/tag/4.17.21",
+      "packages": ["ms@2.0.0", "ms@2.1.3", "lodash@4.17.20", "lodash@4.17.21"],
+      "project": {
+        "dependencies": {
+          "ms": "~2.0.0",
+          "lodash": "4.17.20"
+        },
+        "files": {
+          "test.mjs": [
+            "import assert from \"node:assert/strict\";",
+            "assert.ok(await import(\"ms\"));",
+            "assert.ok(await import(\"lodash\"));"
+          ]
+        }
+      },
+      "run": {
+        "mode": "batch",
+        "flags": ["--all-minor"],
+        "targets": {
+          "ms": "2.1.3",
+          "lodash": "4.17.21"
+        }
+      },
+      "expect": {
+        "outcome": "upgraded",
+        "installed": {
+          "ms": "2.1.3",
+          "lodash": "4.17.21"
+        },
+        "declared": {
+          "ms": "dependencies ~2.1.3",
+          "lodash": "dependencies 4.17.21"
+        }
+      }
+    }
+  ]
+}

@@ -6,12 +6,15 @@ import { runCommand } from "./exec.js";
 import {
   runUpgrade,
   getBackupFileList,
+  tryRollback,
   skippedMajors,
   getNewestInMajor,
   formatSkippedMajorsWarning,
   MIGRATION_GUIDES_URL,
 } from "./upgrade.js";
 import { PeerDependencyConflictError } from "./peer-deps.js";
+import { emitAuditEvent } from "./audit-log.js";
+import { createManifestBackup } from "./backup.js";
 
 vi.mock("./exec.js", () => ({
   runCommand: vi.fn(),
@@ -297,5 +300,93 @@ describe("skippedMajors / getNewestInMajor / formatSkippedMajorsWarning", () => 
 
   it("falls back to generic advice when the next-major version is unknown", () => {
     expect(formatSkippedMajorsWarning("x", "1.0.0", "4.0.0", [2, 3], null)[1]).toContain("exact 2.x version");
+  });
+});
+
+describe("honest verification status", () => {
+  const PLACEHOLDER = 'echo "Error: no test specified" && exit 1';
+  const upgradeWith = async (scripts: Record<string, string> | undefined, skipTests = false) => {
+    writeJson(path.join(root, "package.json"), { name: "app", scripts, dependencies: { ms: "^2.0.0" } });
+    run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 });
+    await runUpgrade({ cwd: root, packageName: "ms", toVersion: "2.1.3", dryRun: false, yes: true, skipTests });
+  };
+  const sent = () => JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+  const auditOutcome = () => (vi.mocked(emitAuditEvent).mock.calls[0][3] as { outcome: string }).outcome;
+  const testRuns = () => (run.mock.calls as unknown as Call[]).filter(([, args]) => args.includes("test"));
+
+  it.each([
+    ["no scripts", undefined, false],
+    ["no test script", { build: "tsc" }, false],
+    ["an empty test script", { test: "  " }, false],
+    ["npm's placeholder", { test: PLACEHOLDER }, false],
+    ["--skip-tests", { test: "node test.js" }, true],
+  ])("with %s the upgrade is unverified: never passed, never failed", async (_label, scripts, skipTests) => {
+    await upgradeWith(scripts, skipTests);
+    expect(testRuns()).toEqual([]);
+    expect(stdout).toContain("Verification: unverified");
+    expect(stdout).not.toMatch(/Tests passed|Verification: passed|Tests failed/);
+    expect(auditOutcome()).toBe("unverified");
+    expect(sent()).toMatchObject({ outcome: "partial", testsPassed: null });
+  });
+
+  it("a green test run is reported as passed", async () => {
+    await upgradeWith({ test: "node test.js" });
+    expect(testRuns()).toHaveLength(1);
+    expect(stdout).toContain("Verification: passed");
+    expect(auditOutcome()).toBe("success");
+    expect(sent()).toMatchObject({ outcome: "success", testsPassed: true });
+  });
+});
+
+describe("tryRollback restores exactly and tells the truth", () => {
+  const pkgFile = () => path.join(root, "package.json");
+  const lockFile = () => path.join(root, "package-lock.json");
+  const backup = () => createManifestBackup(root, getBackupFileList(root, "npm")).dir;
+
+  it("removes a lockfile the reinstall creates when there was none", async () => {
+    writeFileSync(pkgFile(), "{}");
+    const dir = backup();
+    run.mockImplementation((async () => {
+      writeFileSync(lockFile(), "{}");
+      return { stdout: "", stderr: "", exitCode: 0 };
+    }) as typeof runCommand);
+    expect(await tryRollback(root, "npm", dir)).toBe(true);
+    expect(existsSync(lockFile())).toBe(false);
+  });
+
+  it("puts back a v1 lockfile the reinstall rewrites to v3", async () => {
+    writeFileSync(pkgFile(), "{}\r\n");
+    writeFileSync(lockFile(), '{"lockfileVersion":1}');
+    const dir = backup();
+    run.mockImplementation((async () => {
+      writeFileSync(lockFile(), '{"lockfileVersion":3}');
+      return { stdout: "", stderr: "", exitCode: 0 };
+    }) as typeof runCommand);
+    expect(await tryRollback(root, "npm", dir)).toBe(true);
+    expect(readFileSync(lockFile(), "utf8")).toBe('{"lockfileVersion":1}');
+    expect(readFileSync(pkgFile(), "utf8")).toBe("{}\r\n");
+  });
+
+  it("returns false, without claiming success, when the reinstall fails", async () => {
+    writeFileSync(pkgFile(), "{}");
+    const dir = backup();
+    run.mockRejectedValue(new Error("offline"));
+    expect(await tryRollback(root, "npm", dir)).toBe(false);
+    expect(stdout).toContain("Rollback npm install failed");
+  });
+
+  it("returns false when a file could not be restored", async () => {
+    writeFileSync(pkgFile(), '{"name":"before"}');
+    const dir = backup();
+    rmSync(path.join(dir, "package.json"));
+    writeFileSync(pkgFile(), '{"name":"after"}');
+    run.mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 });
+    expect(await tryRollback(root, "npm", dir)).toBe(false);
+    expect(stdout).toContain("Rollback incomplete: package.json still differ");
+  });
+
+  it("backs up npm-shrinkwrap.json when the project has one (npm writes to it instead)", () => {
+    writeFileSync(path.join(root, "npm-shrinkwrap.json"), "{}");
+    expect(getBackupFileList(root, "npm").map((f) => path.basename(f))).toContain("npm-shrinkwrap.json");
   });
 });
