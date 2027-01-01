@@ -14,7 +14,7 @@ export function parsePlanMode(value: unknown): PlanMode {
 
 export function planCommand(): Command {
   return new Command("plan")
-    .description("Multi-step upgrade plan: ordered list of upgrades (dependency order, risk)")
+    .description("Multi-step upgrade plan ordered safest-first by bump tier and risk")
     .option("--json", "Output as JSON", false)
     .option("--mode <mode>", "all | minor | patch", "all")
     .option("--cwd <path>", "Project directory", process.cwd())

@@ -1,3 +1,4 @@
+import { spawnSync } from "child_process";
 import {
   copyFileSync,
   existsSync,
@@ -103,6 +104,146 @@ function uniqueStamp(backupRoot: string): string {
 }
 
 /**
+ * Write `.upshift/.gitignore` containing `*\n` so Git automatically ignores `.upshift/` backups
+ * and outcome logs without mutating the user's root `.gitignore`.
+ */
+export function ensureUpshiftGitignore(cwd: string): void {
+  const upshiftDir = path.join(cwd, ".upshift");
+  mkdirSync(upshiftDir, { recursive: true });
+  const gitignorePath = path.join(upshiftDir, ".gitignore");
+  if (!existsSync(gitignorePath)) {
+    writeFileSync(gitignorePath, "*\n", "utf8");
+  }
+}
+
+/**
+ * Return relative paths (from `cwd`) of any `absFiles` that currently exist and have uncommitted
+ * changes in Git (`git status --porcelain`). Returns `[]` outside a Git worktree or if Git is absent.
+ */
+export function findUncommittedGitFiles(cwd: string, absFiles: string[]): string[] {
+  const existing = absFiles.map((f) => path.resolve(f)).filter((f) => existsSync(f));
+  if (existing.length === 0) return [];
+  try {
+    const res = spawnSync("git", ["status", "--porcelain", "--", ...existing], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (res.status !== 0 || !res.stdout) return [];
+    const lines = res.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trimEnd())
+      .filter((l) => l.length > 3);
+    if (lines.length === 0) return [];
+
+    // Map git repo root paths back to `cwd`-relative paths accurately.
+    const rootRes = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const gitRoot = rootRes.status === 0 && rootRes.stdout.trim() ? rootRes.stdout.trim() : cwd;
+    const dirty = new Set<string>();
+    for (const line of lines) {
+      let rawPath = line.slice(3).trim();
+      if (rawPath.includes(" -> ")) rawPath = rawPath.split(" -> ").pop()!.trim();
+      if (rawPath.startsWith('"') && rawPath.endsWith('"')) rawPath = rawPath.slice(1, -1);
+      const abs = path.resolve(gitRoot, rawPath);
+      dirty.add(toPosix(path.relative(cwd, abs)) || path.basename(abs));
+    }
+    return [...dirty];
+  } catch {
+    return [];
+  }
+}
+
+const NODE_LOCKFILE_BASENAMES = new Set([
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  "bun.lock",
+  "bun.lockb",
+]);
+
+function stripUpgradedDeps(rawJson: string, expectedPackages: ReadonlySet<string>): string | null {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const clone: Record<string, unknown> = { ...parsed };
+    for (const section of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+      const val = clone[section];
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        const copy = { ...(val as Record<string, unknown>) };
+        for (const pkg of expectedPackages) delete copy[pkg];
+        clone[section] = copy;
+      }
+    }
+    return JSON.stringify(clone);
+  } catch {
+    return null;
+  }
+}
+
+function isExpectedNodeUpgradeOnly(cwd: string, backupDir: string, expectedPackages?: ReadonlySet<string>): boolean {
+  if (!expectedPackages || expectedPackages.size === 0) return false;
+  const manifest = readManifest(backupDir);
+  const pkgEntry = manifest?.entries.find((e) => e.path === "package.json");
+  const backupPkgPath = pkgEntry?.stored ? path.join(backupDir, pkgEntry.stored) : path.join(backupDir, "package.json");
+  const diskPkgPath = path.join(cwd, "package.json");
+  if (!existsSync(backupPkgPath) || !existsSync(diskPkgPath)) return false;
+  const beforeStripped = stripUpgradedDeps(readFileSync(backupPkgPath, "utf8"), expectedPackages);
+  const afterStripped = stripUpgradedDeps(readFileSync(diskPkgPath, "utf8"), expectedPackages);
+  return beforeStripped !== null && beforeStripped === afterStripped;
+}
+
+/**
+ * Existing files in `cwd` that differ from `backupDir` AND were either modified after the backup
+ * was taken (beyond the recorded `expectedPackages` upgrades) or carry uncommitted Git changes.
+ */
+export function findDirtyRestoreTargets(
+  cwd: string,
+  backupDir: string,
+  expectedPackages?: ReadonlySet<string>
+): string[] {
+  const expectedUpgradeClean = isExpectedNodeUpgradeOnly(cwd, backupDir, expectedPackages);
+  const drifted = backupDrift(cwd, backupDir).filter((rel) => {
+    if (!expectedUpgradeClean) return true;
+    const base = path.basename(rel);
+    return base !== "package.json" && !NODE_LOCKFILE_BASENAMES.has(base);
+  });
+  if (drifted.length === 0) return [];
+  const existingAbs = drifted.map((rel) => path.resolve(cwd, rel)).filter((abs) => existsSync(abs));
+  if (existingAbs.length === 0) return [];
+
+  const dirty = new Set<string>(findUncommittedGitFiles(cwd, existingAbs));
+  const manifest = readManifest(backupDir);
+  const backupTime = manifest?.createdAt ? Date.parse(manifest.createdAt) : NaN;
+  const fallbackMtime = Number.isFinite(backupTime)
+    ? backupTime
+    : (() => {
+        try {
+          return statSync(backupDir).mtimeMs;
+        } catch {
+          return NaN;
+        }
+      })();
+
+  if (Number.isFinite(fallbackMtime)) {
+    for (const abs of existingAbs) {
+      try {
+        if (statSync(abs).mtimeMs > fallbackMtime) {
+          dirty.add(toPosix(path.relative(cwd, abs)) || path.basename(abs));
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return [...dirty];
+}
+
+/**
  * Snapshot `absFiles` (absolute paths) into a new backup directory under `<cwd>/.upshift/backups`.
  * Files that do not exist are recorded as absent so a restore can delete them.
  */
@@ -111,6 +252,7 @@ export function createManifestBackup(
   absFiles: string[],
   upgrade?: BackupUpgradeInfo
 ): { dir: string; manifest: BackupManifest } {
+  ensureUpshiftGitignore(cwd);
   const backupRoot = path.join(cwd, ".upshift", "backups");
   mkdirSync(backupRoot, { recursive: true });
   const dir = path.join(backupRoot, uniqueStamp(backupRoot));

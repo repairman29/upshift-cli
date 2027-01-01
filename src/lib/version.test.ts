@@ -26,7 +26,7 @@ describe("CLI version / User-Agent", () => {
   });
 
   it("builds the User-Agent from the package.json version", () => {
-    expect(getUserAgent()).toBe(`upshift-cli/${pkg.version} (https://upshiftai.dev)`);
+    expect(getUserAgent()).toBe(`upshift-cli/${pkg.version} (https://github.com/repairman29/upshift-cli)`);
   });
 
   it("walks up to the upshift-cli package.json, skipping unrelated ones (bundled dist/ layout)", () => {
@@ -62,7 +62,7 @@ describe("CLI version / User-Agent", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect((init.headers as Record<string, string>)["User-Agent"]).toBe(
-      `upshift-cli/${pkg.version} (https://upshiftai.dev)`
+      `upshift-cli/${pkg.version} (https://github.com/repairman29/upshift-cli)`
     );
   });
 });

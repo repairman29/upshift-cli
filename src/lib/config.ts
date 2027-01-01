@@ -16,12 +16,13 @@ export type UpshiftConfig = {
   // Skip confirmation prompts
   autoConfirm?: boolean;
 
+  // Opt-in telemetry (off by default; requires UPSHIFT_API_URL)
+  telemetry?: boolean;
+
   // AI settings
   ai?: {
     // Auto-enable AI for explains
     autoEnable?: boolean;
-    // Max credits to use per session
-    maxCredits?: number;
   };
 
   // Scan settings
@@ -67,7 +68,6 @@ const DEFAULT_CONFIG: UpshiftConfig = {
   autoConfirm: false,
   ai: {
     autoEnable: false,
-    maxCredits: 50,
   },
   scan: {
     exclude: [],
@@ -175,6 +175,7 @@ export function sanitizeUserConfig(input: Record<string, unknown>): {
   check(out, "exclude", "exclude", isStringArray, "an array of strings");
   check(out, "autoTest", "autoTest", (v) => typeof v === "boolean", "a boolean");
   check(out, "autoConfirm", "autoConfirm", (v) => typeof v === "boolean", "a boolean");
+  check(out, "telemetry", "telemetry", (v) => typeof v === "boolean", "a boolean");
   check(
     out,
     "testCommand",
@@ -195,13 +196,6 @@ export function sanitizeUserConfig(input: Record<string, unknown>): {
   const ai = out.ai as Record<string, unknown> | undefined;
   if (ai) {
     check(ai, "autoEnable", "ai.autoEnable", (v) => typeof v === "boolean", "a boolean");
-    check(
-      ai,
-      "maxCredits",
-      "ai.maxCredits",
-      (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
-      "a non-negative number"
-    );
   }
 
   const scan = out.scan as Record<string, unknown> | undefined;
@@ -311,14 +305,13 @@ export function shouldIgnorePackage(config: UpshiftConfig, packageName: string):
 export function createConfigTemplate(): string {
   return JSON.stringify(
     {
-      $schema: "https://upshiftai.dev/schema/config.json",
       ignore: ["@types/*"],
       defaultMode: "minor",
       autoTest: true,
       autoConfirm: false,
+      telemetry: false,
       ai: {
         autoEnable: false,
-        maxCredits: 50,
       },
       scan: {
         exclude: [],
@@ -327,9 +320,7 @@ export function createConfigTemplate(): string {
       approval: {
         mode: "prompt",
         requireFor: ["major"],
-        webhookUrl: undefined, // optional: POST upgrade_proposed for HITL; 200 = approve
       },
-      upgradePolicy: undefined, // optional: { blockRisk: ["high"] } to block high-risk upgrades
     },
     null,
     2

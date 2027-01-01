@@ -326,15 +326,34 @@ describe("honest verification status", () => {
     expect(stdout).toContain("Verification: unverified");
     expect(stdout).not.toMatch(/Tests passed|Verification: passed|Tests failed/);
     expect(auditOutcome()).toBe("unverified");
-    expect(sent()).toMatchObject({ outcome: "partial", testsPassed: null });
+    // Telemetry is 100% off by default when UPSHIFT_TELEMETRY + UPSHIFT_API_URL are not opted in.
+    expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("a green test run is reported as passed", async () => {
+  it("a green test run is reported as passed (with zero default telemetry calls)", async () => {
     await upgradeWith({ test: "node test.js" });
     expect(testRuns()).toHaveLength(1);
     expect(stdout).toContain("Verification: passed");
     expect(auditOutcome()).toBe("success");
-    expect(sent()).toMatchObject({ outcome: "success", testsPassed: true });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("reports accurate unverified vs passed telemetry payloads when explicitly opted in", async () => {
+    vi.stubEnv("UPSHIFT_TELEMETRY", "1");
+    vi.stubEnv("UPSHIFT_API_URL", "https://telemetry.example.com");
+    vi.stubEnv("CI", "");
+    vi.stubEnv("DO_NOT_TRACK", "");
+    vi.stubEnv("UPSHIFT_NO_TELEMETRY", "");
+    try {
+      await upgradeWith(undefined, false);
+      expect(sent()).toMatchObject({ outcome: "partial", testsPassed: null });
+
+      vi.mocked(fetch).mockClear();
+      await upgradeWith({ test: "node test.js" }, false);
+      expect(sent()).toMatchObject({ outcome: "success", testsPassed: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

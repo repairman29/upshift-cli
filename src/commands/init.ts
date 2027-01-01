@@ -45,7 +45,7 @@ export function initCommand(): Command {
       console.log("");
       console.log(chalk.cyan("  Core workflow"));
       console.log(chalk.gray("    upshift scan              ") + "Scan for outdated packages + vulnerabilities");
-      console.log(chalk.gray("    upshift radar --score     ") + "Get A-F dependency health score");
+      console.log(chalk.gray("    upshift radar             ") + "Get A-F dependency health score");
       console.log(chalk.gray("    upshift upgrade <pkg>     ") + "Safe single-package upgrade with rollback");
       console.log(chalk.gray("    upshift migrate <pkg>     ") + "AST-aware major version migration");
       console.log(chalk.gray("    upshift audit --ai        ") + "AI-powered vulnerability remediation");
@@ -58,7 +58,7 @@ export function initCommand(): Command {
       console.log(chalk.gray("    upshift sbom              ") + "Export CycloneDX SBOM");
       console.log(chalk.gray("    upshift badge             ") + "Generate README health badge");
       console.log(chalk.gray("    upshift compare <pkg> A B ") + "Side-by-side version comparison");
-      console.log(chalk.gray("    upshift suggest           ") + "AI-ranked upgrade suggestions with confidence");
+      console.log(chalk.gray("    upshift suggest           ") + "Ranked low-risk upgrade suggestions");
       console.log(chalk.gray("    upshift doctor            ") + "Diagnose environment and configuration");
       console.log("");
       console.log(chalk.cyan("  Automation"));
@@ -69,7 +69,7 @@ export function initCommand(): Command {
       console.log(chalk.gray("    upshift workspaces --score") + "Monorepo fleet health scores");
       console.log("");
       console.log(chalk.gray("  Edit .upshiftrc.json to customize behavior."));
-      console.log(chalk.gray("  Docs: https://upshiftai.dev/docs"));
+      console.log(chalk.gray("  Docs: https://github.com/repairman29/upshift-cli#readme"));
       console.log("");
     });
 }

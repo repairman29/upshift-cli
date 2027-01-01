@@ -32,12 +32,14 @@ describe("redactSecrets", () => {
     expect(out).toBe("Authorization: Bearer [REDACTED] [REDACTED] [REDACTED] [REDACTED]");
   });
 
-  it("masks values of secret env vars and caller-supplied secrets verbatim", () => {
+  it("masks values of secret env vars (including UPSHIFT_RADAR_TOKEN) and caller-supplied secrets verbatim", () => {
     process.env.UPSHIFT_API_TOKEN = "upshift-live-0123456789";
-    const out = redactSecrets("request with upshift-live-0123456789 and custom-secret-value failed", [
-      "custom-secret-value",
-    ]);
-    expect(out).toBe("request with [REDACTED] and [REDACTED] failed");
+    process.env.UPSHIFT_RADAR_TOKEN = "radar-secret-token-987654";
+    const out = redactSecrets(
+      "request with upshift-live-0123456789, radar-secret-token-987654 and custom-secret-value failed",
+      ["custom-secret-value"]
+    );
+    expect(out).toBe("request with [REDACTED], [REDACTED] and [REDACTED] failed");
   });
 
   it("leaves ordinary text untouched and ignores very short secrets", () => {

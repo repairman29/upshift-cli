@@ -9,6 +9,7 @@ import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig } from "./config.js";
 import { reportVerification } from "./verification.js";
+import { ensureUpshiftGitignore } from "./backup.js";
 
 export type GoUpgradeOptions = {
   cwd: string;
@@ -20,6 +21,7 @@ export type GoUpgradeOptions = {
 };
 
 export function createBackupGo(cwd: string): string {
+  ensureUpshiftGitignore(cwd);
   const backupRoot = path.join(cwd, ".upshift", "backups");
   mkdirSync(backupRoot, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -39,12 +41,16 @@ export function createBackupGo(cwd: string): string {
 function findLatestBackup(cwd: string): string | null {
   const backupRoot = path.join(cwd, ".upshift", "backups");
   if (!existsSync(backupRoot)) return null;
-  const entries = readdirSync(backupRoot).sort().reverse();
+  const entries = readdirSync(backupRoot, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort()
+    .reverse();
   const latest = entries[0];
   return latest ? path.join(backupRoot, latest) : null;
 }
 
-export function tryRollbackGo(cwd: string, backupDir?: string): void {
+export async function tryRollbackGo(cwd: string, backupDir?: string): Promise<void> {
   const resolved = backupDir ?? findLatestBackup(cwd);
   if (!resolved) return;
 
@@ -57,9 +63,11 @@ export function tryRollbackGo(cwd: string, backupDir?: string): void {
     }
   }
 
-  runCommand("go", ["mod", "tidy"], cwd).catch(() => {
+  try {
+    await runCommand("go", ["mod", "tidy"], cwd);
+  } catch {
     process.stdout.write(chalk.red("Rollback go mod tidy failed. Run go mod tidy manually.\n"));
-  });
+  }
 }
 
 export function getTestCommandGo(cwd: string): string[] | null {
@@ -90,7 +98,6 @@ export async function runGoUpgrade(options: GoUpgradeOptions): Promise<void> {
   const target = goGetTarget(options.packageName, options.toVersion);
 
   if (options.dryRun) {
-    // Dry run must not touch the working tree (previously it created a backup directory).
     spinner.succeed("Dry run complete");
     process.stdout.write(
       [
@@ -109,7 +116,7 @@ export async function runGoUpgrade(options: GoUpgradeOptions): Promise<void> {
     await runCommand("go", ["mod", "tidy"], options.cwd);
   } catch (err) {
     spinner.fail("Upgrade failed");
-    tryRollbackGo(options.cwd, backupDir);
+    await tryRollbackGo(options.cwd, backupDir);
     throw err;
   }
 
@@ -123,7 +130,7 @@ export async function runGoUpgrade(options: GoUpgradeOptions): Promise<void> {
       process.stdout.write(chalk.green("Tests passed.\n"));
     } catch {
       process.stdout.write(chalk.red("Tests failed. Rolling back.\n"));
-      tryRollbackGo(options.cwd, backupDir);
+      await tryRollbackGo(options.cwd, backupDir);
       throw new Error("Tests failed after upgrade");
     }
   } else if (!options.skipTests) {

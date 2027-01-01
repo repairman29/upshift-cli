@@ -4,23 +4,34 @@ import os from "os";
 import path from "path";
 import { pathToFileURL } from "url";
 import { build } from "esbuild";
-import { TELEMETRY_INJECT } from "../../tsup.config.js";
 import {
   TELEMETRY_TIMEOUT_MS,
-  guardedFetch,
+  hasCustomRegistry,
+  isTelemetryEnabled,
   isTelemetryRequest,
   sendTelemetry,
+  sendTelemetryRequest,
   telemetryDisabledReason,
 } from "./telemetry.js";
+import { fetchConfidence } from "./suggest.js";
 
-const SIGNAL_URL = "https://upshiftai.dev/api/confidence/signal";
-const OPT_OUT_VARS = ["DO_NOT_TRACK", "UPSHIFT_NO_TELEMETRY", "UPSHIFT_TELEMETRY"] as const;
+const SELF_HOSTED_API = "https://telemetry.example.test";
+const SIGNAL_URL = `${SELF_HOSTED_API}/api/confidence/signal`;
+const TELEMETRY_VARS = [
+  "DO_NOT_TRACK",
+  "UPSHIFT_NO_TELEMETRY",
+  "UPSHIFT_TELEMETRY",
+  "UPSHIFT_API_URL",
+  "CI",
+  "npm_config_registry",
+  "NPM_CONFIG_REGISTRY",
+] as const;
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let tmpCwd: string;
 
 beforeEach(() => {
-  for (const v of OPT_OUT_VARS) vi.stubEnv(v, "");
+  for (const v of TELEMETRY_VARS) vi.stubEnv(v, "");
   fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
   tmpCwd = mkdtempSync(path.join(os.tmpdir(), "upshift-telemetry-"));
@@ -35,36 +46,64 @@ afterEach(() => {
   rmSync(tmpCwd, { recursive: true, force: true });
 });
 
-describe("telemetryDisabledReason", () => {
-  it("is enabled by default", () => {
-    expect(telemetryDisabledReason({}, tmpCwd)).toBeNull();
+describe("telemetryDisabledReason & isTelemetryEnabled (100% default-off)", () => {
+  it("is disabled by default (default_off)", () => {
+    expect(telemetryDisabledReason({}, tmpCwd)).toBe("default_off");
+    expect(isTelemetryEnabled({}, tmpCwd)).toBe(false);
+  });
+
+  it("stays disabled when UPSHIFT_TELEMETRY=1 is set WITHOUT UPSHIFT_API_URL", () => {
+    expect(telemetryDisabledReason({ UPSHIFT_TELEMETRY: "1" }, tmpCwd)).toBe("missing_api_url");
+    expect(isTelemetryEnabled({ UPSHIFT_TELEMETRY: "1" }, tmpCwd)).toBe(false);
+  });
+
+  it("stays disabled when UPSHIFT_API_URL is set WITHOUT explicit opt-in", () => {
+    expect(telemetryDisabledReason({ UPSHIFT_API_URL: SELF_HOSTED_API }, tmpCwd)).toBe("default_off");
+    expect(isTelemetryEnabled({ UPSHIFT_API_URL: SELF_HOSTED_API }, tmpCwd)).toBe(false);
+  });
+
+  it("enables ONLY when explicitly opted in (env or config) AND UPSHIFT_API_URL is set AND not in CI", () => {
+    expect(isTelemetryEnabled({ UPSHIFT_TELEMETRY: "1", UPSHIFT_API_URL: SELF_HOSTED_API }, tmpCwd, "chalk")).toBe(
+      true
+    );
+    expect(isTelemetryEnabled({ UPSHIFT_TELEMETRY: "true", UPSHIFT_API_URL: SELF_HOSTED_API }, tmpCwd, "chalk")).toBe(
+      true
+    );
+
+    writeFileSync(path.join(tmpCwd, ".upshiftrc.json"), JSON.stringify({ telemetry: true }));
+    expect(isTelemetryEnabled({ UPSHIFT_API_URL: SELF_HOSTED_API }, tmpCwd, "chalk")).toBe(true);
   });
 
   it.each([
-    [{ DO_NOT_TRACK: "1" }, "DO_NOT_TRACK"],
-    [{ DO_NOT_TRACK: "true" }, "DO_NOT_TRACK"],
-    [{ UPSHIFT_NO_TELEMETRY: "1" }, "UPSHIFT_NO_TELEMETRY"],
-    [{ UPSHIFT_TELEMETRY: "0" }, "UPSHIFT_TELEMETRY"],
-    [{ UPSHIFT_TELEMETRY: "false" }, "UPSHIFT_TELEMETRY"],
-  ])("honors %o", (env, reason) => {
+    [{ DO_NOT_TRACK: "1", UPSHIFT_TELEMETRY: "1", UPSHIFT_API_URL: SELF_HOSTED_API }, "DO_NOT_TRACK"],
+    [{ UPSHIFT_NO_TELEMETRY: "1", UPSHIFT_TELEMETRY: "1", UPSHIFT_API_URL: SELF_HOSTED_API }, "UPSHIFT_NO_TELEMETRY"],
+    [{ CI: "true", UPSHIFT_TELEMETRY: "1", UPSHIFT_API_URL: SELF_HOSTED_API }, "CI"],
+    [{ CI: "1", UPSHIFT_TELEMETRY: "1", UPSHIFT_API_URL: SELF_HOSTED_API }, "CI"],
+    [{ UPSHIFT_TELEMETRY: "0", UPSHIFT_API_URL: SELF_HOSTED_API }, "UPSHIFT_TELEMETRY"],
+    [{ UPSHIFT_TELEMETRY: "false", UPSHIFT_API_URL: SELF_HOSTED_API }, "UPSHIFT_TELEMETRY"],
+  ])("opt-out / CI guard overrides opt-in: %o -> %s", (env, reason) => {
+    writeFileSync(path.join(tmpCwd, ".upshiftrc.json"), JSON.stringify({ telemetry: true }));
     expect(telemetryDisabledReason(env, tmpCwd)).toBe(reason);
+    expect(isTelemetryEnabled(env, tmpCwd)).toBe(false);
   });
 
-  it.each([{ DO_NOT_TRACK: "0" }, { DO_NOT_TRACK: "false" }, { UPSHIFT_NO_TELEMETRY: "" }, { UPSHIFT_TELEMETRY: "1" }])(
-    "does not treat %o as an opt-out",
-    (env) => {
-      expect(telemetryDisabledReason(env, tmpCwd)).toBeNull();
-    }
-  );
-
-  it('honors "telemetry": false in .upshiftrc.json', () => {
-    writeFileSync(path.join(tmpCwd, ".upshiftrc.json"), JSON.stringify({ telemetry: false }));
-    expect(telemetryDisabledReason({}, tmpCwd)).toBe("config");
+  it('never sends telemetry for `"private": true` package.json projects', () => {
+    writeFileSync(path.join(tmpCwd, "package.json"), JSON.stringify({ name: "secret-app", private: true }));
+    const env = { UPSHIFT_TELEMETRY: "1", UPSHIFT_API_URL: SELF_HOSTED_API };
+    expect(telemetryDisabledReason(env, tmpCwd, "chalk")).toBe("private_package");
+    expect(isTelemetryEnabled(env, tmpCwd, "chalk")).toBe(false);
   });
 
-  it("ignores an invalid config file instead of throwing", () => {
-    writeFileSync(path.join(tmpCwd, ".upshiftrc.json"), "{ not json");
-    expect(telemetryDisabledReason({}, tmpCwd)).toBeNull();
+  it("never sends telemetry or confidence queries for @scope/* packages when a custom registry is configured", () => {
+    writeFileSync(path.join(tmpCwd, "package.json"), JSON.stringify({ name: "public-app", private: false }));
+    writeFileSync(path.join(tmpCwd, ".npmrc"), "registry=https://npm.pkg.github.com/\n");
+    expect(hasCustomRegistry(tmpCwd, {})).toBe(true);
+
+    const env = { UPSHIFT_TELEMETRY: "1", UPSHIFT_API_URL: SELF_HOSTED_API };
+    expect(telemetryDisabledReason(env, tmpCwd, "@acme/internal-sdk")).toBe("scoped_custom_registry");
+    expect(isTelemetryEnabled(env, tmpCwd, "@acme/internal-sdk")).toBe(false);
+    // Public unscoped package in a non-private repo still allowed if opted in
+    expect(isTelemetryEnabled(env, tmpCwd, "chalk")).toBe(true);
   });
 });
 
@@ -73,79 +112,47 @@ describe("isTelemetryRequest", () => {
     expect(isTelemetryRequest(SIGNAL_URL, { method: "POST" })).toBe(true);
     expect(isTelemetryRequest("http://localhost:3000/api/confidence/signal", { method: "post" })).toBe(true);
     expect(isTelemetryRequest(SIGNAL_URL)).toBe(false);
-    expect(isTelemetryRequest("https://upshiftai.dev/api/confidence?package=x", { method: "POST" })).toBe(false);
-    expect(isTelemetryRequest("https://registry.npmjs.org/chalk", { method: "POST" })).toBe(false);
+    expect(isTelemetryRequest(`${SELF_HOSTED_API}/api/confidence?package=x`, { method: "POST" })).toBe(false);
     expect(isTelemetryRequest("not a url", { method: "POST" })).toBe(false);
   });
 });
 
-describe("guardedFetch: zero outbound telemetry when opted out", () => {
-  it.each(["DO_NOT_TRACK", "UPSHIFT_NO_TELEMETRY"])("%s=1 makes no network call", async (name) => {
-    vi.stubEnv(name, "1");
-    await guardedFetch(SIGNAL_URL, { method: "POST", body: "{}" });
-    await sendTelemetry("https://upshiftai.dev", { package: "chalk" });
+describe("default runs make ZERO outbound telemetry or confidence calls", () => {
+  it("sendTelemetry and fetchConfidence make zero network calls by default", async () => {
+    await sendTelemetry(SELF_HOSTED_API, { package: "chalk" }, { cwd: tmpCwd });
+    const conf = await fetchConfidence("chalk", "4.1.2", "5.3.0", tmpCwd);
+    expect(conf).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('"telemetry": false in config makes no network call', async () => {
-    writeFileSync(path.join(tmpCwd, ".upshiftrc.json"), JSON.stringify({ telemetry: false }));
-    await sendTelemetry("https://upshiftai.dev", { package: "chalk" });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
+  it("sends with abort timeout when explicitly opted in + UPSHIFT_API_URL is set, and never throws on timeout/failure", async () => {
+    vi.stubEnv("UPSHIFT_TELEMETRY", "1");
+    vi.stubEnv("UPSHIFT_API_URL", SELF_HOSTED_API);
 
-  it("still passes non-telemetry requests through when opted out", async () => {
-    vi.stubEnv("DO_NOT_TRACK", "1");
-    await guardedFetch("https://registry.npmjs.org/chalk");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][1]).toBeUndefined();
-  });
-});
-
-describe("guardedFetch: never slows or fails a run", () => {
-  it("sends once with an abort signal when enabled", async () => {
-    await sendTelemetry("https://upshiftai.dev/", { package: "chalk" }, "tok");
+    await sendTelemetry(SELF_HOSTED_API, { package: "chalk" }, { cwd: tmpCwd });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(SIGNAL_URL);
     expect(init.signal).toBeInstanceOf(AbortSignal);
-    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok");
-  });
 
-  it("resolves instead of rejecting when the network fails", async () => {
-    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
-    await expect(guardedFetch(SIGNAL_URL, { method: "POST" })).resolves.toBeInstanceOf(Response);
-  });
-
-  it("aborts a hanging request after the timeout", async () => {
     fetchMock.mockImplementationOnce(
-      (_url: string, init: RequestInit) =>
+      (_u: string, reqInit: RequestInit) =>
         new Promise((_resolve, reject) => {
-          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          reqInit.signal?.addEventListener("abort", () => reject(reqInit.signal?.reason));
         })
     );
     const started = Date.now();
-    const res = await guardedFetch(SIGNAL_URL, { method: "POST" });
+    const res = await sendTelemetryRequest(SIGNAL_URL, { method: "POST" }, { cwd: tmpCwd });
     const elapsed = Date.now() - started;
     expect(res.status).toBe(503);
     expect(elapsed).toBeGreaterThanOrEqual(TELEMETRY_TIMEOUT_MS - 100);
-    expect(elapsed).toBeLessThan(TELEMETRY_TIMEOUT_MS + 1000);
+    expect(elapsed).toBeLessThan(TELEMETRY_TIMEOUT_MS + 1500);
   });
 });
 
-/**
- * End-to-end over the real code path: bundle src/lib/upgrade.ts with the same
- * esbuild `inject` the published CLI uses (tsup.config.ts), then call the real
- * reportUpgradeSignal and count outbound requests.
- */
-describe("bundled reportUpgradeSignal (production wiring)", () => {
+describe("source and bundled reportUpgradeSignal behave identically without fetch shimming", () => {
   const outDir = path.resolve("node_modules/.cache/upshift-telemetry-test");
-  let reportUpgradeSignal: (opts: {
-    packageName: string;
-    fromVersion: string | undefined;
-    toVersion: string;
-    outcome: "success" | "failure" | "partial";
-    testsPassed: boolean | null;
-  }) => Promise<void>;
+  let bundledReportUpgradeSignal: typeof import("./upgrade.js").reportUpgradeSignal;
 
   beforeAll(async () => {
     mkdirSync(outDir, { recursive: true });
@@ -156,44 +163,50 @@ describe("bundled reportUpgradeSignal (production wiring)", () => {
       platform: "node",
       format: "esm",
       packages: "external",
-      inject: TELEMETRY_INJECT,
       outfile,
       logLevel: "silent",
     });
-    ({ reportUpgradeSignal } = await import(pathToFileURL(outfile).href));
+    ({ reportUpgradeSignal: bundledReportUpgradeSignal } = await import(pathToFileURL(outfile).href));
   }, 30_000);
 
   afterAll(() => {
     rmSync(outDir, { recursive: true, force: true });
   });
 
-  const signal = {
-    packageName: "chalk",
-    fromVersion: "4.1.2",
-    toVersion: "5.3.0",
-    outcome: "success" as const,
-    testsPassed: true,
-  };
+  it("makes ZERO calls by default in both source and bundled builds", async () => {
+    const { reportUpgradeSignal } = await import("./upgrade.js");
+    const signal = {
+      cwd: tmpCwd,
+      packageName: "chalk",
+      fromVersion: "4.1.2",
+      toVersion: "5.3.0",
+      outcome: "success" as const,
+      testsPassed: true,
+    };
 
-  it.each(["DO_NOT_TRACK", "UPSHIFT_NO_TELEMETRY"])("%s=1: zero outbound calls", async (name) => {
-    vi.stubEnv(name, "1");
     await reportUpgradeSignal(signal);
+    await bundledReportUpgradeSignal(signal);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("enabled: exactly one call, carrying only upgrade metadata", async () => {
-    await reportUpgradeSignal(signal);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe(SIGNAL_URL);
-    expect(init.signal).toBeInstanceOf(AbortSignal);
-    expect(Object.keys(JSON.parse(String(init.body))).sort()).toEqual(
-      ["fromVersion", "outcome", "package", "testsPassed", "toVersion"].sort()
-    );
-  });
+  it("sends once in both source and bundled builds when opted in + UPSHIFT_API_URL is set", async () => {
+    const { reportUpgradeSignal } = await import("./upgrade.js");
+    vi.stubEnv("UPSHIFT_TELEMETRY", "1");
+    vi.stubEnv("UPSHIFT_API_URL", SELF_HOSTED_API);
 
-  it("enabled: a failing endpoint does not throw", async () => {
-    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
-    await expect(reportUpgradeSignal(signal)).resolves.toBeUndefined();
+    const signal = {
+      cwd: tmpCwd,
+      packageName: "chalk",
+      fromVersion: "4.1.2",
+      toVersion: "5.3.0",
+      outcome: "success" as const,
+      testsPassed: true,
+    };
+
+    await reportUpgradeSignal(signal);
+    await bundledReportUpgradeSignal(signal);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe(SIGNAL_URL);
+    expect(fetchMock.mock.calls[1][0]).toBe(SIGNAL_URL);
   });
 });

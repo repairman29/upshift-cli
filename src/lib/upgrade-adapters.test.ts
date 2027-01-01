@@ -1,6 +1,6 @@
 /**
- * Non-npm upgrade adapters (Python / Go / Ruby): tool detection, dry-run purity,
- * --to handling and rollback, with every subprocess mocked.
+ * Non-npm upgrade adapters (Python / Go / Ruby / Rust): tool detection, dry-run purity,
+ * --to manifest updating, uv.lock refusal, awaited rollbacks, and Rust refusal.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -23,6 +23,9 @@ vi.mock("./exec.js", () => ({
 const py = await import("./upgrade-python.js");
 const go = await import("./upgrade-go.js");
 const rb = await import("./upgrade-ruby.js");
+const { runUpgrade } = await import("./upgrade.js");
+const { runBatchUpgrade } = await import("./batch-upgrade.js");
+const { runExplain } = await import("./explain.js");
 
 const dirs: string[] = [];
 const savedPath = process.env.PATH;
@@ -38,12 +41,15 @@ function project(files: Record<string, string>): string {
   return dir;
 }
 
-/** Put fake executables on an isolated PATH (nothing else is resolvable). */
+/** Put fake executables on an isolated PATH (works on Unix and Windows PATHEXT). */
 function onPath(...tools: string[]): void {
   for (const t of tools) {
     const f = path.join(binDir, t);
     writeFileSync(f, "#!/bin/sh\nexit 0\n");
     chmodSync(f, 0o755);
+    if (process.platform === "win32") {
+      writeFileSync(path.join(binDir, `${t}.cmd`), "@echo off\r\nexit /b 0\r\n");
+    }
   }
 }
 
@@ -61,10 +67,15 @@ beforeEach(() => {
     return true;
   });
   vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("offline", { status: 503 }))
+  );
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   process.env.PATH = savedPath;
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
@@ -72,8 +83,8 @@ afterEach(() => {
 const PEP621 = '[project]\nname = "app"\ndependencies = ["requests>=2.0"]\n';
 const POETRY = '[tool.poetry]\nname = "app"\n\n[tool.poetry.dependencies]\nrequests = "^2.0"\n';
 
-describe("Python: package manager detection", () => {
-  it("uses pip for a PEP 621 pyproject even when poetry is installed (bare pyproject ≠ poetry)", () => {
+describe("Python: package manager detection & uv.lock guard", () => {
+  it("uses pip for a PEP 621 pyproject even when poetry is installed (bare pyproject != poetry)", () => {
     onPath("poetry");
     expect(py.detectPythonPackageManager(project({ "pyproject.toml": PEP621 }))).toBe("pip");
   });
@@ -83,6 +94,13 @@ describe("Python: package manager detection", () => {
     expect(py.detectPythonPackageManager(dir)).toBe("pip");
     onPath("poetry");
     expect(py.detectPythonPackageManager(dir)).toBe("poetry");
+  });
+
+  it("refuses uv.lock projects cleanly with actionable uv lock guidance", async () => {
+    const dir = project({ "pyproject.toml": PEP621, "uv.lock": "version = 1\n" });
+    await expect(py.runPythonUpgrade({ cwd: dir, packageName: "requests", dryRun: false })).rejects.toThrow(
+      "uv projects are currently supported for scan; run 'uv lock --upgrade-package requests' to upgrade"
+    );
   });
 
   it("never spawns a probe (old un-awaited probe leaked an unhandled spawn ENOENT rejection)", async () => {
@@ -101,17 +119,16 @@ describe("Python: package manager detection", () => {
   });
 });
 
-describe("Python: upgrade command", () => {
-  it("honours --to under poetry (poetry update silently ignored it)", () => {
+describe("Python: upgrade command & requirements.txt updating", () => {
+  it("honours --to under poetry and installs from requirements file under pip", () => {
     expect(py.buildPythonUpgradeCommand("poetry", "requests", "2.32.3")).toEqual(["poetry", "add", "requests@^2.32.3"]);
     expect(py.buildPythonUpgradeCommand("poetry", "requests", null)).toEqual(["poetry", "update", "requests"]);
-    expect(py.buildPythonUpgradeCommand("pip", "requests", "2.32.3")).toEqual([
+    expect(py.buildPythonUpgradeCommand("pip", "requests", "2.32.3", "requirements.txt")).toEqual([
       "pip",
       "install",
-      "-U",
-      "requests==2.32.3",
+      "-r",
+      "requirements.txt",
     ]);
-    expect(py.buildPythonUpgradeCommand("pip", "requests", null)).toEqual(["pip", "install", "-U", "requests"]);
   });
 
   it("dry run writes nothing to the project and reports the real command", async () => {
@@ -124,19 +141,47 @@ describe("Python: upgrade command", () => {
     expect(calls).toEqual([]);
   });
 
-  it("offline: when pip cannot resolve 'latest', falls back to an unpinned upgrade", async () => {
-    const dir = project({ "requirements.txt": "requests==2.0.0\n" });
-    respond = (cmd, args) => (args[0] === "index" ? new Error("network unreachable") : { stdout: "" });
-    await py.runPythonUpgrade({ cwd: dir, packageName: "requests", dryRun: false, skipTests: true });
-    expect(calls).toContainEqual(["pip", "install", "-U", "requests"]);
+  it("updates pinned and range entries in requirements.txt before running pip install -r", async () => {
+    const dir = project({
+      "requirements.txt": "requests[socks]==2.0.0 # http client\nflask~=2.3.0\n",
+    });
+    await py.runPythonUpgrade({
+      cwd: dir,
+      packageName: "requests",
+      toVersion: "2.32.3",
+      dryRun: false,
+      skipTests: true,
+    });
+    expect(readFileSync(path.join(dir, "requirements.txt"), "utf8")).toBe(
+      "requests[socks]==2.32.3 # http client\nflask~=2.3.0\n"
+    );
+    expect(calls).toContainEqual(["pip", "install", "-r", "requirements.txt"]);
   });
 
-  it("restores manifests from this run's backup when the install fails", async () => {
+  it("refuses to corrupt backslash-continued or --hash requirements entries", () => {
+    const hashed = "requests==2.31.0 \\\n    --hash=sha256:deadbeef\nflask==2.3.0\n";
+    expect(() => py.updateRequirementsContent(hashed, "requests", "2.32.3")).toThrow(/hashed or multi-line/);
+    // Upgrading a non-hashed sibling leaves the backslash-continued block intact
+    const sibling = py.updateRequirementsContent(hashed, "flask", "3.0.0");
+    expect(sibling.updated).toBe(true);
+    expect(sibling.content).toBe("requests==2.31.0 \\\n    --hash=sha256:deadbeef\nflask==3.0.0\n");
+  });
+
+  it("fails clearly when no editable requirements file exists instead of mutating ambient Python", async () => {
+    const dir = project({ "pyproject.toml": PEP621 });
+    await expect(
+      py.runPythonUpgrade({ cwd: dir, packageName: "requests", toVersion: "2.32.3", dryRun: false })
+    ).rejects.toThrow(/no editable requirements\.txt or requirements-dev\.txt/);
+    expect(calls).toEqual([]);
+  });
+
+  it("awaits rollback pip install -r and restores manifests when install fails", async () => {
     const dir = project({ "requirements.txt": "requests==2.0.0\n" });
+    let installCount = 0;
     respond = (cmd, args) => {
-      if (cmd === "pip" && args[0] === "install" && args[1] === "-U") {
-        writeFileSync(path.join(dir, "requirements.txt"), "requests==BROKEN\n");
-        return new Error("resolution failed");
+      if (cmd === "pip" && args[0] === "install" && args[1] === "-r") {
+        installCount++;
+        if (installCount === 1) return new Error("resolution failed");
       }
       return { stdout: "" };
     };
@@ -144,12 +189,13 @@ describe("Python: upgrade command", () => {
       py.runPythonUpgrade({ cwd: dir, packageName: "requests", toVersion: "9.9.9", dryRun: false })
     ).rejects.toThrow("resolution failed");
     expect(readFileSync(path.join(dir, "requirements.txt"), "utf8")).toBe("requests==2.0.0\n");
+    // Both the attempted install and the awaited rollback reinstall completed before runPythonUpgrade rejected
+    expect(installCount).toBe(2);
   });
 });
 
 describe("Python: test command", () => {
   it("returns null (skip) instead of a test runner that is not installed", () => {
-    // Old behaviour: ["pytest"] regardless → spawn ENOENT → 'tests failed' → rollback of a good upgrade.
     expect(py.getTestCommandPython(project({ "requirements.txt": "", "tests/test_a.py": "" }))).toBeNull();
   });
 
@@ -187,7 +233,6 @@ describe("Go adapter", () => {
     expect(go.goGetTarget("github.com/a/b", "1.4.0")).toBe("github.com/a/b@v1.4.0");
     expect(go.goGetTarget("github.com/a/b", "v2.0.0-rc.1")).toBe("github.com/a/b@v2.0.0-rc.1");
     expect(go.goGetTarget("github.com/a/b@v1.0.0", "v1.1.0")).toBe("github.com/a/b@v1.1.0");
-    // commit hashes / queries are passed through untouched
     expect(go.goGetTarget("github.com/a/b", "1a2b3c4")).toBe("github.com/a/b@1a2b3c4");
     expect(go.goGetTarget("github.com/a/b", "master")).toBe("github.com/a/b@master");
   });
@@ -199,9 +244,9 @@ describe("Go adapter", () => {
     expect(stdout).toContain("Command: go get github.com/a/b@v1.2.3");
   });
 
-  it("restores go.mod / go.sum when `go get` fails (e.g. offline module proxy)", async () => {
+  it("restores go.mod / go.sum and awaits go mod tidy when `go get` fails", async () => {
     const dir = project({ "go.mod": "module x\n", "go.sum": "orig\n" });
-    respond = (cmd, args) => {
+    respond = (_cmd, args) => {
       if (args[0] === "get") {
         writeFileSync(path.join(dir, "go.mod"), "module x\nrequire junk v0\n");
         return new Error("dial tcp: lookup proxy.golang.org: no such host");
@@ -212,6 +257,7 @@ describe("Go adapter", () => {
       "no such host"
     );
     expect(readFileSync(path.join(dir, "go.mod"), "utf8")).toBe("module x\n");
+    expect(calls).toContainEqual(["go", "mod", "tidy"]);
   });
 });
 
@@ -223,17 +269,48 @@ describe("Ruby adapter", () => {
     expect(stdout).toContain("Command: bundle update rails");
   });
 
-  it("restores Gemfile.lock when bundle update fails", async () => {
-    const dir = project({ Gemfile: 'gem "rails"\n', "Gemfile.lock": "rails (7.0.0)\n" });
-    respond = (cmd, args) => {
+  it("updates Gemfile constraint when --to is provided and fails clearly if gem is missing from Gemfile", async () => {
+    const dir = project({
+      Gemfile: 'source "https://rubygems.org"\ngem "rails", "~> 7.0", require: false\n',
+      "Gemfile.lock": "rails (7.0.8)\n",
+    });
+    await rb.runRubyUpgrade({ cwd: dir, packageName: "rails", toVersion: "7.2.1", dryRun: false, skipTests: true });
+    expect(readFileSync(path.join(dir, "Gemfile"), "utf8")).toContain('gem "rails", "7.2.1", require: false');
+    expect(calls).toContainEqual(["bundle", "update", "rails"]);
+
+    await expect(
+      rb.runRubyUpgrade({ cwd: dir, packageName: "sidekiq", toVersion: "7.3.0", dryRun: false })
+    ).rejects.toThrow('Gem "sidekiq" is not declared in Gemfile.');
+  });
+
+  it("restores Gemfile & Gemfile.lock and awaits bundle install when bundle update fails", async () => {
+    const dir = project({ Gemfile: 'gem "rails", "~> 7.0"\n', "Gemfile.lock": "rails (7.0.0)\n" });
+    respond = (_cmd, args) => {
       if (args[0] === "update") {
         writeFileSync(path.join(dir, "Gemfile.lock"), "half-written");
         return new Error("Could not reach host index.rubygems.org");
       }
       return { stdout: "" };
     };
-    await expect(rb.runRubyUpgrade({ cwd: dir, packageName: "rails", dryRun: false })).rejects.toThrow();
+    await expect(
+      rb.runRubyUpgrade({ cwd: dir, packageName: "rails", toVersion: "8.0.0", dryRun: false })
+    ).rejects.toThrow();
+    expect(readFileSync(path.join(dir, "Gemfile"), "utf8")).toBe('gem "rails", "~> 7.0"\n');
     expect(readFileSync(path.join(dir, "Gemfile.lock"), "utf8")).toBe("rails (7.0.0)\n");
+    expect(calls).toContainEqual(["bundle", "install"]);
+  });
+});
+
+describe("Rust (Cargo.toml) explicit error handling", () => {
+  it("fails cleanly on upgrade, batch upgrade, and explain instead of 'No package.json or lockfile found'", async () => {
+    const dir = project({
+      "Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1.0"\n',
+    });
+    const expected = /Rust \(Cargo\.toml\) is currently supported for 'upshift scan' only/;
+
+    await expect(runUpgrade({ cwd: dir, packageName: "serde", dryRun: true })).rejects.toThrow(expected);
+    await expect(runBatchUpgrade({ cwd: dir, mode: "minor", dryRun: true })).rejects.toThrow(expected);
+    await expect(runExplain({ cwd: dir, packageName: "serde" })).rejects.toThrow(expected);
   });
 });
 

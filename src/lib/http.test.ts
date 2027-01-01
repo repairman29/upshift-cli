@@ -58,7 +58,7 @@ describe("fetchWithTimeout", () => {
     await expect(p).rejects.toThrow();
   });
 
-  it("rejects (does not hang) when the host refuses the connection — offline mode", async () => {
+  it("rejects (does not hang) when the host refuses the connection - offline mode", async () => {
     // Port 9 (discard) on loopback is closed in CI containers → ECONNREFUSED.
     await expect(fetchWithTimeout("http://127.0.0.1:9/", {}, 2000)).rejects.toThrow();
   });

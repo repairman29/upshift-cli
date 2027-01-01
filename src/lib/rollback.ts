@@ -4,7 +4,14 @@ import { existsSync, readdirSync, rmSync } from "fs";
 import path from "path";
 import { select, confirm } from "@inquirer/prompts";
 import { reinstallDependencies, resolvePackageManager } from "./package-manager.js";
-import { describeBackupFiles, describeBackupUpgrade, restoreAfterReinstall, restoreBackupFiles } from "./backup.js";
+import {
+  describeBackupFiles,
+  describeBackupUpgrade,
+  findDirtyRestoreTargets,
+  readManifest,
+  restoreAfterReinstall,
+  restoreBackupFiles,
+} from "./backup.js";
 import { backupPeerConflicts, findConsistentBackup, formatPeerConflict } from "./rollback-peers.js";
 
 export type RollbackOptions = {
@@ -12,6 +19,7 @@ export type RollbackOptions = {
   interactive?: boolean;
   all?: boolean;
   yes?: boolean;
+  force?: boolean;
 };
 
 type BackupInfo = {
@@ -44,7 +52,7 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
     // Default: rollback to most recent
     let latest = backups[0];
 
-    if (options.yes) {
+    if (options.yes || options.force) {
       const target = await choosePeerSafeBackup(backups, 0, { prompt: false });
       if (target === null) return;
       latest = backups[target];
@@ -57,6 +65,16 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
       return;
     }
 
+    const dirtyDefault = findDirtyRestoreTargets(options.cwd, latest.path, undonePackages(backups.slice(0, 1)));
+    if (dirtyDefault.length > 0 && !process.stdin.isTTY) {
+      console.error(
+        chalk.yellow(
+          `Refusing to overwrite modified or uncommitted files (${dirtyDefault.join(", ")}) without --yes or --force.`
+        )
+      );
+      process.exit(1);
+    }
+
     if (!process.stdin.isTTY) {
       console.log(chalk.yellow("Non-interactive terminal: cannot prompt for confirmation."));
       console.log(chalk.gray("Run `upshift rollback --yes` to restore the latest backup without a prompt."));
@@ -67,7 +85,7 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
     for (let i = 0; i < Math.min(backups.length, 5); i++) {
       const b = backups[i];
       const marker = i === 0 ? chalk.green(" (latest)") : "";
-      console.log(`  ${i + 1}. ${formatDate(b.date)}${marker}${b.upgrade ? chalk.gray(` — before ${b.upgrade}`) : ""}`);
+      console.log(`  ${i + 1}. ${formatDate(b.date)}${marker}${b.upgrade ? chalk.gray(` - before ${b.upgrade}`) : ""}`);
       console.log(chalk.gray(`     Files: ${b.files.join(", ")}`));
     }
 
@@ -83,9 +101,20 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
       return;
     }
 
+    if (dirtyDefault.length > 0) {
+      console.log(
+        chalk.yellow(
+          `Warning: restoring this backup will overwrite local/uncommitted changes in: ${dirtyDefault.join(", ")}`
+        )
+      );
+    }
+
     const proceed = await confirm({
-      message: `Rollback to ${formatDate(latest.date)}?`,
-      default: true,
+      message:
+        dirtyDefault.length > 0
+          ? `Overwrite changes in ${dirtyDefault.join(", ")} and rollback to ${formatDate(latest.date)}?`
+          : `Rollback to ${formatDate(latest.date)}?`,
+      default: dirtyDefault.length === 0,
     });
 
     if (!proceed) {
@@ -112,7 +141,30 @@ export async function runRollback(options: RollbackOptions): Promise<void> {
     // The user picked this backup explicitly: offer a consistent one, but restore their pick if they decline.
     const target = await choosePeerSafeBackup(backups, selected, { prompt: true, fallbackToStart: true });
     if (target === null) return;
-    await restoreBackup(options.cwd, backups[target]);
+    const picked = backups[target];
+    if (!options.yes && !options.force) {
+      const dirtyInteractive = findDirtyRestoreTargets(
+        options.cwd,
+        picked.path,
+        undonePackages(backups.slice(0, target + 1))
+      );
+      if (dirtyInteractive.length > 0) {
+        console.log(
+          chalk.yellow(
+            `Warning: restoring this backup will overwrite local/uncommitted changes in: ${dirtyInteractive.join(", ")}`
+          )
+        );
+        const ok = await confirm({
+          message: `Overwrite changes in ${dirtyInteractive.join(", ")} and restore backup?`,
+          default: false,
+        });
+        if (!ok) {
+          console.log(chalk.gray("\nCancelled.\n"));
+          return;
+        }
+      }
+    }
+    await restoreBackup(options.cwd, picked);
     return;
   }
 
@@ -167,6 +219,15 @@ function getBackups(backupRoot: string): BackupInfo[] {
       upgrade: describeBackupUpgrade(backupPath),
     };
   });
+}
+
+function undonePackages(restoredThrough: BackupInfo[]): Set<string> {
+  const pkgs = new Set<string>();
+  for (const b of restoredThrough) {
+    const pkg = readManifest(b.path)?.upgrade?.package;
+    if (pkg) pkgs.add(pkg);
+  }
+  return pkgs;
 }
 
 /** ", undoing a; b" for the upgrades the given backups (newest first) were taken before. */
@@ -319,7 +380,7 @@ export async function listBackups(cwd: string): Promise<void> {
 
   for (const backup of backups) {
     console.log(
-      `  ${chalk.cyan(formatDate(backup.date))}${backup.upgrade ? chalk.gray(` — before ${backup.upgrade}`) : ""}`
+      `  ${chalk.cyan(formatDate(backup.date))}${backup.upgrade ? chalk.gray(` - before ${backup.upgrade}`) : ""}`
     );
     console.log(chalk.gray(`    ${backup.files.join(", ")}`));
     console.log(chalk.gray(`    ${backup.path}`));

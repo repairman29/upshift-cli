@@ -139,7 +139,7 @@ describe("seeded faults in real upgrades", () => {
   const pkgDir = join(ROOT, "node_modules", ".replay-lab");
   const out = join(pkgDir, "dist");
   beforeAll(() => {
-    for (const name of ["package.json", "pricing.json", "migrations"]) {
+    for (const name of ["package.json", "migrations"]) {
       cpSync(join(ROOT, name), join(pkgDir, name), { recursive: true });
     }
   });

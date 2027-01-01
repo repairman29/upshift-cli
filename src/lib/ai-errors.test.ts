@@ -17,10 +17,6 @@ const anthropic = resolveAIProvider({ ANTHROPIC_API_KEY: "sk-ant-SECRET123456789
 const gemini = resolveAIProvider({ GEMINI_API_KEY: "AIzaSECRET1234567890abcdef", GEMINI_MODEL: "gemini-x" })!;
 const ollama = resolveAIProvider({ OLLAMA_HOST: "127.0.0.1:11434", OLLAMA_MODEL: "qwen2.5-coder" })!;
 const lmstudio = resolveAIProvider({ OPENAI_BASE_URL: "http://localhost:1234/v1", OPENAI_MODEL: "phi" })!;
-const hosted = resolveAIProvider({
-  UPSHIFT_API_TOKEN: "tok-SECRET1234567890",
-  UPSHIFT_AI_URL: "https://ai.upshiftai.dev",
-})!;
 
 /** Errors exactly as the openai SDK raises them (status + parsed body). */
 function sdkError(status: number, body: Record<string, unknown>) {
@@ -39,7 +35,6 @@ describe("resolveAIProvider names the env vars behind each provider", () => {
     [gemini, "GEMINI_API_KEY", "GEMINI_MODEL"],
     [ollama, undefined, "OLLAMA_MODEL"],
     [lmstudio, "OPENAI_API_KEY", "OPENAI_MODEL"],
-    [hosted, "UPSHIFT_API_TOKEN", "OPENAI_MODEL"],
   ] as Array<[AIProviderConfig, string | undefined, string]>)("%#", (p, keyEnv, modelEnv) => {
     expect(p.keyEnv).toBe(keyEnv);
     expect(p.modelEnv).toBe(modelEnv);
@@ -113,16 +108,10 @@ describe("formatAIProviderError", () => {
     expect(msg).not.toMatch(/rate limit/i);
   });
 
-  it("quota on Hosted AI points at `upshift credits`", () => {
-    const msg = formatAIProviderError(hosted, sdkError(402, { message: "insufficient_quota" }));
-    expect(msg).toMatch(/upshift credits/);
-  });
-
   it.each([
     [openai, "OPENAI_API_KEY"],
     [anthropic, "ANTHROPIC_API_KEY"],
     [gemini, "GEMINI_API_KEY"],
-    [hosted, "UPSHIFT_API_TOKEN"],
   ])("auth: names the key variable (%#)", (provider, env) => {
     const msg = formatAIProviderError(provider, sdkError(401, { message: "bad key", code: "invalid_api_key" }));
     expect(msg).toContain(`Invalid API key for ${provider.label}`);
@@ -186,7 +175,7 @@ describe("formatAIProviderError", () => {
   });
 
   it("never includes the API key, even when the provider echoes it", () => {
-    for (const p of [openai, anthropic, gemini, hosted]) {
+    for (const p of [openai, anthropic, gemini]) {
       const echo = new Error(`weird failure for key ${p.apiKey}`);
       const msg = formatAIProviderError(p, echo);
       expect(msg).not.toContain(p.apiKey);
@@ -196,11 +185,18 @@ describe("formatAIProviderError", () => {
 });
 
 describe("formatMissingAIMessage", () => {
-  it("lists every supported BYOK / local option", () => {
+  it("lists every supported BYOK / local option without hosted SaaS tokens", () => {
     const msg = formatMissingAIMessage("fixes");
-    for (const env of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OLLAMA_HOST", "OPENAI_BASE_URL"]) {
+    for (const env of [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "GEMINI_API_KEY",
+      "OLLAMA_HOST",
+      "OPENAI_BASE_URL",
+      "UPSHIFT_AI_PROVIDER",
+    ]) {
       expect(msg).toContain(env);
     }
-    expect(msg).toContain("UPSHIFT_API_TOKEN");
+    expect(msg).not.toContain("UPSHIFT_API_TOKEN");
   });
 });

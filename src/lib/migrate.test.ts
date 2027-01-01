@@ -66,6 +66,29 @@ describe("shipped migration templates", () => {
     expect(findTemplate("react", "nope")).toBeNull();
     expect(findTemplate("unknown-pkg", "react-18-19")).toBeNull();
   });
+
+  it("discovers project-local migrations/*.json from the passed cwd rather than process.cwd()", () => {
+    const customCwd = path.join(os.tmpdir(), `upshift-migrate-cwd-${Date.now()}`);
+    mkdirSync(path.join(customCwd, "migrations"), { recursive: true });
+    try {
+      writeFileSync(
+        path.join(customCwd, "migrations", "acme-1-2.json"),
+        JSON.stringify({
+          name: "acme-1-to-2",
+          description: "Custom project template",
+          from: "1.x",
+          to: "2.x",
+          package: "acme-custom",
+          steps: [{ id: "s1", description: "Rename foo", find: "foo()", replace: "bar()" }],
+        }),
+        "utf8"
+      );
+      expect(listTemplates("acme-custom", customCwd)).toHaveLength(1);
+      expect(findTemplate("acme-custom", undefined, undefined, customCwd)?.name).toBe("acme-1-to-2");
+    } finally {
+      rmSync(customCwd, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("loadTemplateFromFile", () => {
@@ -222,6 +245,44 @@ describe("applyTemplate", () => {
     expect(readFileSync(nodeModulesFile, "utf8")).toBe(initialIgnored);
     expect(readFileSync(gitFile, "utf8")).toBe(initialIgnored);
     expect(readFileSync(distFile, "utf8")).toBe(initialIgnored);
+  });
+
+  it("transforms <script> blocks inside .vue single-file components while leaving <template> untouched", () => {
+    mkdirSync(path.join(tmpDir, "src"), { recursive: true });
+    const vueFile = path.join(tmpDir, "src", "App.vue");
+    writeFileSync(
+      vueFile,
+      [
+        "<template>",
+        "  <div>Legacy note: new Vue(options) in docs</div>",
+        "</template>",
+        '<script lang="ts">',
+        "import Vue from 'vue';",
+        "export const app = new Vue({ el: '#app' });",
+        "</script>",
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const template: MigrationTemplate = {
+      name: "vue-test",
+      description: "Vue SFC test",
+      from: "2.x",
+      to: "3.x",
+      package: "vue",
+      steps: [
+        { id: "s1", description: "createApp", find: "new Vue(", replace: "createApp(" },
+        { id: "s2", description: "import", find: "import Vue from 'vue'", replace: "import { createApp } from 'vue'" },
+      ],
+    };
+
+    const res = applyTemplate({ cwd: tmpDir, template, dryRun: false });
+    expect(res.filesModified).toEqual([path.join("src", "App.vue")]);
+    const updated = readFileSync(vueFile, "utf8");
+    expect(updated).toContain("<div>Legacy note: new Vue(options) in docs</div>");
+    expect(updated).toContain("import { createApp } from 'vue';");
+    expect(updated).toContain("export const app = createApp({ el: '#app' });");
   });
 });
 

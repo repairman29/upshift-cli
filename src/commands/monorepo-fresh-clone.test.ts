@@ -274,7 +274,8 @@ describe("pnpm workspace with a catalog, cold clone", () => {
 
     expect(await cli(planCommand(), ["--json"], "packages/web")).toBe(0);
     // scan.exclude doesn't apply to plan: ms stays in; the top-level exclude does.
-    expect(json().steps.map((st: { name: string }) => st.name)).toEqual(["react", "ms"]);
+    // Safest-first ordering places minor (ms) before major (react).
+    expect(json().steps.map((st: { name: string }) => st.name)).toEqual(["ms", "react"]);
     expect(json().excluded).toEqual([{ name: "lucide-react", pattern: "lucide-*" }]);
   });
 });

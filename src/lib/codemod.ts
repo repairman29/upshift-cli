@@ -1,16 +1,16 @@
 /**
- * codemod.ts — AST-aware code transformations using ts-morph.
+ * codemod.ts - AST-aware code transformations using ts-morph.
  *
  * Provides structured transforms on top of the line-level regex approach in fix.ts.
  * Transforms fall back to the caller's regex/literal path if ts-morph can't parse the file.
  *
  * Supported transform types:
- *   rename-import-source    — change the 'from' path of an import declaration
- *   add-named-import        — add a named import (creates statement if needed)
- *   remove-named-import     — remove a named import; removes whole statement if empty
- *   rename-named-import     — rename a named export (ImportSpecifier)
- *   rename-member-access    — rename `Obj.prop` → `NewObj.newProp` everywhere
- *   replace-member-call     — replace `obj.method(arg0, arg1)` with a template expression
+ *   rename-import-source    - change the 'from' path of an import declaration
+ *   add-named-import        - add a named import (creates statement if needed)
+ *   remove-named-import     - remove a named import; removes whole statement if empty
+ *   rename-named-import     - rename a named export (ImportSpecifier)
+ *   rename-member-access    - rename `Obj.prop` -> `NewObj.newProp` everywhere
+ *   replace-member-call     - replace `obj.method(arg0, arg1)` with a template expression
  *                             using {arg0} {arg1} placeholders (handles argument reordering)
  */
 
@@ -73,6 +73,7 @@ export type ASTApplyResult = {
   changed: boolean;
   fixes: ASTCodeFix[];
   diff?: string;
+  newContent?: string;
 };
 
 // ─── Public API ───────────────────────────────────────────────────────────────
@@ -99,21 +100,20 @@ export function canHandleWithAST(transform: ASTTransform): boolean {
 }
 
 /**
- * Apply one AST transform across an array of files.
- * Returns per-file results. dryRun=true computes changes but doesn't write.
+ * Apply one AST transform across an in-memory `Map<absFilePath, text>`, updating the map in place
+ * whenever a file changes so subsequent AST or regex transforms compose without stale line numbers.
  */
-export async function applyASTTransform(
-  files: string[],
+export async function applyASTTransformToBuffers(
+  buffers: Map<string, string>,
   transform: ASTTransform,
-  dryRun: boolean,
   cwd: string
 ): Promise<ASTApplyResult[]> {
   const results: ASTApplyResult[] = [];
+  const jsEntries = [...buffers.entries()].filter(([f]) =>
+    [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"].some((ext) => f.endsWith(ext))
+  );
 
-  // Only handle JS/TS family; non-JS files are skipped (caller uses regex fallback)
-  const jsFiles = files.filter((f) => [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"].some((ext) => f.endsWith(ext)));
-
-  if (jsFiles.length === 0) return results;
+  if (jsEntries.length === 0) return results;
 
   try {
     const { Project } = await getTsMorph();
@@ -126,14 +126,8 @@ export async function applyASTTransform(
       },
     });
 
-    for (const filePath of jsFiles) {
+    for (const [filePath, originalContent] of jsEntries) {
       const absPath = path.isAbsolute(filePath) ? filePath : path.join(cwd, filePath);
-      let originalContent: string;
-      try {
-        originalContent = readFileSync(absPath, "utf8");
-      } catch {
-        continue;
-      }
 
       let sf;
       try {
@@ -167,7 +161,6 @@ export async function applyASTTransform(
             break;
         }
       } catch {
-        // AST transform failed for this file — caller falls back to regex
         results.push({ file: absPath, changed: false, fixes: [] });
         project.removeSourceFile(sf);
         continue;
@@ -179,12 +172,8 @@ export async function applyASTTransform(
         const diff = createTwoFilesPatch(relPath, relPath, originalContent, newContent, "before", "after", {
           context: 3,
         });
-
-        if (!dryRun) {
-          writeFileSync(absPath, newContent, "utf8");
-        }
-
-        results.push({ file: absPath, changed: true, fixes, diff });
+        buffers.set(filePath, newContent);
+        results.push({ file: absPath, changed: true, fixes, diff, newContent });
       } else {
         results.push({ file: absPath, changed: false, fixes: [] });
       }
@@ -192,10 +181,43 @@ export async function applyASTTransform(
       project.removeSourceFile(sf);
     }
   } catch {
-    // ts-morph failed to load or project setup failed — return empty results
-    // Caller falls back to regex
+    // ts-morph failed to load or project setup failed - caller falls back to regex
   }
 
+  return results;
+}
+
+/**
+ * Apply one AST transform across an array of files.
+ * Returns per-file results. dryRun=true computes changes but doesn't write.
+ */
+export async function applyASTTransform(
+  files: string[],
+  transform: ASTTransform,
+  dryRun: boolean,
+  cwd: string
+): Promise<ASTApplyResult[]> {
+  const jsFiles = files.filter((f) => [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"].some((ext) => f.endsWith(ext)));
+  if (jsFiles.length === 0) return [];
+
+  const buffers = new Map<string, string>();
+  for (const filePath of jsFiles) {
+    const absPath = path.isAbsolute(filePath) ? filePath : path.join(cwd, filePath);
+    try {
+      buffers.set(absPath, readFileSync(absPath, "utf8"));
+    } catch {
+      // skip unreadable
+    }
+  }
+
+  const results = await applyASTTransformToBuffers(buffers, transform, cwd);
+  if (!dryRun) {
+    for (const r of results) {
+      if (r.changed && r.newContent !== undefined) {
+        writeFileSync(r.file, r.newContent, "utf8");
+      }
+    }
+  }
   return results;
 }
 

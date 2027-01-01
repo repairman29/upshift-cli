@@ -59,7 +59,7 @@ describe("tarball audit", () => {
   };
   const audit = () => {
     const tgz = join(dir, "fixture.tgz");
-    expect(spawnSync("tar", ["-czf", tgz, "-C", dir, "package"]).status).toBe(0);
+    expect(spawnSync("tar", ["-czf", "fixture.tgz", "package"], { cwd: dir }).status).toBe(0);
     return node(["scripts/audit-tarball.mjs", tgz]);
   };
 
@@ -68,7 +68,6 @@ describe("tarball audit", () => {
     put("package.json", "{}");
     put("README.md", "Point it at http://127.0.0.1:1234 or /home/<user>/project\n");
     put("LICENSE", "Apache License\n");
-    put("pricing.json", "{}");
     put("dist/cli.js", 'const v = "10.8.2";\n');
     put("migrations/README.md", "# Templates\n");
   });
@@ -76,7 +75,7 @@ describe("tarball audit", () => {
 
   it("passes a clean package", () => {
     const r = audit();
-    expect(r.out).toContain("6 files");
+    expect(r.out).toContain("5 files");
     expect(r.code).toBe(0);
   });
 
@@ -103,14 +102,18 @@ describe("tarball audit", () => {
   it("rejects unexpected files, symlinks and missing build output", () => {
     put(".env", "A=1\n");
     put("dist/cli.js.map", "{}");
-    symlinkSync("cli.js", join(dir, "package/dist/link.js"));
-    rmSync(join(dir, "package/pricing.json"));
+    if (process.platform !== "win32") {
+      symlinkSync("cli.js", join(dir, "package/dist/link.js"));
+    }
+    rmSync(join(dir, "package/LICENSE"));
     const r = audit();
     expect(r.code).toBe(1);
     expect(r.out).toContain(".env: unexpected-file");
     expect(r.out).toContain("dist/cli.js.map: unexpected-file");
-    expect(r.out).toContain("dist/link.js: not-a-regular-file");
-    expect(r.out).toContain("pricing.json: missing");
+    if (process.platform !== "win32") {
+      expect(r.out).toContain("dist/link.js: not-a-regular-file");
+    }
+    expect(r.out).toContain("LICENSE: missing");
   });
 
   it("runs on every `npm pack` and `npm publish`", () => {

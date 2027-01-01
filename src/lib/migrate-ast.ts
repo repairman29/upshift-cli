@@ -35,6 +35,19 @@ export function isRunnableAstStep(step: TemplateStep): boolean {
 }
 
 /**
+ * Classify a migration template by what it actually automates:
+ * - `"codemod"` when at least one step modifies source code (`find-replace` or `ast`)
+ * - `"guide"` when steps are manual checklist notes and/or package-version bumps only
+ */
+export function templateKind(template: MigrationTemplate): "codemod" | "guide" {
+  const hasCodeStep = (template.steps as TemplateStep[]).some((s) => {
+    const kind = stepKind(s);
+    return kind === "find-replace" || kind === "ast";
+  });
+  return hasCodeStep ? "codemod" : "guide";
+}
+
+/**
  * Build the `upshift upgrade` command for a package step, or explain why it can't be run as-is.
  * Returns `{ command }` when valid, `{ error }` when the version would be rejected by `--to`.
  */

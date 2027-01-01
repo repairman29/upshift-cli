@@ -211,7 +211,8 @@ export function getAddArgs(
   pm: PackageManager,
   packageName: string,
   version?: string,
-  declared?: DeclaredDependency | null
+  declared?: DeclaredDependency | null,
+  opts?: { ignoreScripts?: boolean }
 ): string[] {
   const range = declared?.range.trim() ?? "";
   const exact = /^=?v?\d+\.\d+\.\d+(?:[-+][\w.+-]*)?$/.test(range);
@@ -222,6 +223,7 @@ export function getAddArgs(
   const shortFlags = pm === "yarn" || pm === "bun";
   if (declared?.dev) args.push(shortFlags ? "--dev" : "--save-dev");
   if (exact) args.push(shortFlags ? "--exact" : "--save-exact");
+  if (opts?.ignoreScripts) args.push("--ignore-scripts");
   return args;
 }
 
@@ -229,27 +231,33 @@ export async function installPackage(
   cwd: string,
   packageName: string,
   version?: string,
-  pm?: PackageManager
+  pm?: PackageManager,
+  opts?: { ignoreScripts?: boolean }
 ): Promise<void> {
   const packageManager = pm ?? detectPackageManager(cwd);
   await runCommand(
     packageManager,
-    getAddArgs(packageManager, packageName, version, getDeclaredDependency(cwd, packageName)),
+    getAddArgs(packageManager, packageName, version, getDeclaredDependency(cwd, packageName), opts),
     cwd
   );
 }
 
-export async function reinstallDependencies(cwd: string, pm?: PackageManager): Promise<void> {
+export async function reinstallDependencies(
+  cwd: string,
+  pm?: PackageManager,
+  opts?: { ignoreScripts?: boolean }
+): Promise<void> {
   const packageManager = pm ?? detectPackageManager(cwd);
+  const extra = opts?.ignoreScripts ? ["--ignore-scripts"] : [];
 
   if (packageManager === "npm") {
-    await runCommand("npm", ["install"], cwd);
+    await runCommand("npm", ["install", ...extra], cwd);
   } else if (packageManager === "yarn") {
-    await runCommand("yarn", ["install"], cwd);
+    await runCommand("yarn", ["install", ...extra], cwd);
   } else if (packageManager === "pnpm") {
-    await runCommand("pnpm", ["install"], cwd);
+    await runCommand("pnpm", ["install", ...extra], cwd);
   } else if (packageManager === "bun") {
-    await runCommand("bun", ["install"], cwd);
+    await runCommand("bun", ["install", ...extra], cwd);
   }
 }
 
@@ -368,17 +376,23 @@ export function getInstallCommand(pm: PackageManager): string {
   }
 }
 
-export function getAddCommand(pm: PackageManager, packageName: string, version?: string): string {
+export function getAddCommand(
+  pm: PackageManager,
+  packageName: string,
+  version?: string,
+  opts?: { ignoreScripts?: boolean }
+): string {
   const spec = version ? `${packageName}@${version}` : packageName;
+  const suffix = opts?.ignoreScripts ? " --ignore-scripts" : "";
 
   switch (pm) {
     case "npm":
-      return `npm install ${spec}`;
+      return `npm install ${spec}${suffix}`;
     case "yarn":
-      return `yarn add ${spec}`;
+      return `yarn add ${spec}${suffix}`;
     case "pnpm":
-      return `pnpm add ${spec}`;
+      return `pnpm add ${spec}${suffix}`;
     case "bun":
-      return `bun add ${spec}`;
+      return `bun add ${spec}${suffix}`;
   }
 }

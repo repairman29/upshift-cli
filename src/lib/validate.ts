@@ -26,7 +26,7 @@ export const versionSchema = z
   .max(64, "Version string too long")
   .regex(
     /^(?:latest|next|beta|alpha|rc|canary|\d+\.\d+[\w.\-+]*)$/i,
-    'Invalid version — use semver (e.g. "1.2.3") or a dist-tag ("latest")'
+    'Invalid version - use semver (e.g. "1.2.3") or a dist-tag ("latest")'
   );
 
 /** File-system path: no null bytes, not suspiciously long */

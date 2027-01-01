@@ -13,6 +13,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
 import { fetchWithRetry, fetchWithTimeout } from "../lib/http.js";
+import { isTelemetryEnabled } from "../lib/telemetry.js";
 
 interface NpmVersionData {
   version: string;
@@ -46,6 +47,7 @@ export function compareCommand(): Command {
     .argument("<package>", "Package name")
     .argument("<versionA>", "First version to compare")
     .argument("<versionB>", "Second version to compare (use latest for latest)")
+    .option("--cwd <path>", "Project directory", process.cwd())
     .option("--json", "Output as JSON")
     .action(async (packageName: string, versionA: string, versionB: string, options) => {
       const spinner = ora(`Fetching data for ${packageName}...`).start();
@@ -75,8 +77,8 @@ export function compareCommand(): Command {
           fetchBundleSize(packageName, versionB),
         ]);
 
-        // Confidence from Upshift API
-        const confidence = await fetchConfidence(packageName, versionA, versionB);
+        // Confidence from configured Upshift API (only when explicitly opted in)
+        const confidence = await fetchConfidence(packageName, versionA, versionB, options.cwd);
 
         spinner.stop();
 
@@ -223,7 +225,7 @@ async function fetchVersionData(pkg: string, version: string): Promise<NpmVersio
 }
 
 async function fetchWeeklyDownloads(pkg: string, _version: string): Promise<NpmDownloads | null> {
-  // npm downloads API doesn't filter by version — returns total package downloads
+  // npm downloads API doesn't filter by version - returns total package downloads
   try {
     const res = await fetchWithTimeout(`https://api.npmjs.org/downloads/point/last-week/${pkg}`);
     if (!res.ok) return null;
@@ -247,11 +249,14 @@ async function fetchBundleSize(pkg: string, version: string): Promise<Bundlephob
   }
 }
 
-async function fetchConfidence(pkg: string, from: string, to: string) {
-  const apiBase = process.env.UPSHIFT_API_URL || "https://upshiftai.dev";
+async function fetchConfidence(pkg: string, from: string, to: string, cwd: string = process.cwd()) {
+  const apiBase = process.env.UPSHIFT_API_URL?.trim();
+  if (!apiBase || !isTelemetryEnabled(process.env, cwd, pkg)) {
+    return null;
+  }
   try {
     const res = await fetch(
-      `${apiBase}/api/confidence?package=${encodeURIComponent(pkg)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      `${apiBase.replace(/\/+$/, "")}/api/confidence?package=${encodeURIComponent(pkg)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
       { signal: AbortSignal.timeout(3000) }
     );
     if (!res.ok) return null;

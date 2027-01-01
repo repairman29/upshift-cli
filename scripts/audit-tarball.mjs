@@ -10,16 +10,16 @@
  * names or addresses here, because this file is public.
  */
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-const REQUIRED = ["package.json", "README.md", "LICENSE", "pricing.json", "dist/cli.js", "migrations/README.md"];
+const REQUIRED = ["package.json", "README.md", "LICENSE", "dist/cli.js", "migrations/README.md"];
 const ALLOWED = [
-  /^(package\.json|README\.md|LICENSE|pricing\.json)$/,
+  /^(package\.json|README\.md|LICENSE)$/,
   /^dist\/[\w-]+\.(js|d\.ts)$/,
   /^migrations\/([\w.-]+\.json|README\.md)$/,
 ];
@@ -44,7 +44,14 @@ const RULES = {
 };
 
 function run(cmd, args, options) {
-  const r = spawnSync(cmd, args, { encoding: "utf8", ...options });
+  const isWinNpm = process.platform === "win32" && cmd === "npm";
+  const r = isWinNpm
+    ? spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"npm ${args.join(" ")}"`], {
+        encoding: "utf8",
+        windowsVerbatimArguments: true,
+        ...options,
+      })
+    : spawnSync(cmd, args, { encoding: "utf8", ...options });
   if (r.status !== 0) throw new Error(`${cmd} ${args[0]} failed: ${r.error?.message ?? r.stderr}`);
 }
 
@@ -93,9 +100,11 @@ function auditDir(root) {
 const work = mkdtempSync(path.join(tmpdir(), "upshift-audit-"));
 try {
   const tarball = process.argv[2] ? path.resolve(process.argv[2]) : pack(work);
+  const localTgz = path.join(work, "audit-pkg.tgz");
+  if (tarball !== localTgz) copyFileSync(tarball, localTgz);
   const out = path.join(work, "out");
   mkdirSync(out);
-  run("tar", ["-xzf", tarball, "-C", out]);
+  run("tar", ["-xzf", "audit-pkg.tgz", "-C", "out"], { cwd: work });
   // Everything npm packs sits under package/; anything beside it would be unexpected.
   const stray = readdirSync(out).filter((name) => name !== "package");
   const { files, findings } = auditDir(path.join(out, "package"));

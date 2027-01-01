@@ -201,7 +201,7 @@ describe("Ruby", () => {
 // ---------------------------------------------------------------------------
 // Known bugs in ecosystem.ts, verified here but left unfixed because ecosystem.ts is also
 // modified by an open PR (#37). `it.fails` keeps CI green while recording the bug; once fixed,
-// these will start failing — convert them to plain `it` at that point.
+// these will start failing - convert them to plain `it` at that point.
 // ---------------------------------------------------------------------------
 describe("known scanner bugs (ecosystem.ts)", () => {
   it.fails("Ruby: parses real `bundle outdated --parseable` output (single paren group)", async () => {

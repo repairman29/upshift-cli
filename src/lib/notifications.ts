@@ -132,7 +132,6 @@ async function sendSlackNotification(
         text: payload.message,
         fields,
         footer: "Upshift",
-        footer_icon: "https://upshiftai.dev/favicon.svg",
         ts: Math.floor(Date.now() / 1000),
       },
     ],
@@ -315,7 +314,7 @@ export function createScanNotification(
       criticalCount,
       packages,
     },
-    url: "https://upshiftai.dev",
+    url: "https://github.com/repairman29/upshift-cli",
   };
 }
 

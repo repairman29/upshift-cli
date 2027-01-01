@@ -104,7 +104,7 @@ function parsePyprojectDeps(content: string): Array<{ name: string; specifier: s
     }
   }
 
-  // requirements.txt style embedded in pyproject (uv, hatch) — [tool.uv] dependencies or similar
+  // requirements.txt style embedded in pyproject (uv, hatch) - [tool.uv] dependencies or similar
   // Handled separately via requirements.txt path
 
   return deps;
@@ -159,7 +159,7 @@ async function queryPyPI(name: string): Promise<string | null> {
 }
 
 /**
- * PyPI-native Python scanning — no virtualenv, poetry, or pip required.
+ * PyPI-native Python scanning - no virtualenv, poetry, or pip required.
  * Parses pyproject.toml or requirements.txt directly and checks PyPI JSON API.
  */
 export async function getPythonOutdatedPyPI(cwd: string): Promise<OutdatedEntry[]> {
@@ -249,7 +249,7 @@ export async function getPythonOutdated(cwd: string): Promise<OutdatedEntry[]> {
     // fallback
   }
 
-  // PyPI-native fallback — no tools required
+  // PyPI-native fallback - no tools required
   return getPythonOutdatedPyPI(cwd);
 }
 
@@ -479,7 +479,7 @@ async function queryCratesIo(name: string): Promise<string | null> {
  * then falls back to parsing Cargo.toml + querying crates.io directly.
  */
 export async function getCargoOutdated(cwd: string): Promise<OutdatedEntry[]> {
-  // Try cargo outdated (most accurate — considers semver compatibility)
+  // Try cargo outdated (most accurate - considers semver compatibility)
   try {
     const result = await runCommand("cargo", ["outdated", "--format", "json"], cwd, [0, 1]);
     const data = JSON.parse(result.stdout) as {
@@ -501,7 +501,7 @@ export async function getCargoOutdated(cwd: string): Promise<OutdatedEntry[]> {
         }));
     }
   } catch {
-    // cargo outdated not installed or failed — fall through to crates.io API
+    // cargo outdated not installed or failed - fall through to crates.io API
   }
 
   // Fallback: resolve installed versions via cargo metadata + Cargo.lock, then query crates.io
@@ -518,7 +518,7 @@ export async function getCargoOutdated(cwd: string): Promise<OutdatedEntry[]> {
   try {
     resolvedVersions = await getCargoMetadataVersions(cwd);
   } catch {
-    // cargo not available or no lockfile — fall back to Cargo.toml declared versions
+    // cargo not available or no lockfile - fall back to Cargo.toml declared versions
   }
 
   const results: OutdatedEntry[] = [];

@@ -1,7 +1,7 @@
 {
   "name": "upshift-cli",
   "version": "0.6.0",
-  "description": "AI-powered dependency upgrades with explanations and safe rollbacks.",
+  "description": "Test-gated dependency upgrades with byte-exact rollback and optional BYOK/local AI.",
   "type": "module",
   "bin": {
     "upshift": "dist/cli.js"
@@ -10,7 +10,11 @@
     "type": "git",
     "url": "git+https://github.com/repairman29/upshift-cli.git"
   },
-  "homepage": "https://upshiftai.dev",
+  "homepage": "https://github.com/repairman29/upshift-cli#readme",
+  "funding": {
+    "type": "individual",
+    "url": "https://github.com/repairman29/upshift-cli#support"
+  },
   "bugs": {
     "url": "https://github.com/repairman29/upshift-cli/issues"
   },
@@ -83,7 +87,6 @@
   "license": "Apache-2.0",
   "files": [
     "dist",
-    "migrations",
-    "pricing.json"
+    "migrations"
   ]
 }

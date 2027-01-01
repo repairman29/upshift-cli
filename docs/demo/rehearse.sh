@@ -20,8 +20,8 @@ if [[ ! -f "$CLI" ]]; then
   exit 1
 fi
 
-export UPSHIFT_API_URL="http://127.0.0.1:9"
-unset UPSHIFT_API_TOKEN UPSHIFT_CREDITS_ENDPOINT UPSHIFT_AUDIT_URL OPENAI_API_KEY || true
+export UPSHIFT_TELEMETRY="0"
+unset UPSHIFT_API_URL UPSHIFT_AUDIT_URL OPENAI_API_KEY || true
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/upshift-demo.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

@@ -44,7 +44,7 @@ export function getCliVersion(): string {
   return cachedVersion;
 }
 
-/** User-Agent sent to public registries (PyPI, crates.io), e.g. "upshift-cli/0.5.7 (https://upshiftai.dev)". */
+/** User-Agent sent to public registries (PyPI, crates.io), e.g. "upshift-cli/0.6.0 (https://github.com/repairman29/upshift-cli)". */
 export function getUserAgent(): string {
-  return `${PACKAGE_NAME}/${getCliVersion()} (https://upshiftai.dev)`;
+  return `${PACKAGE_NAME}/${getCliVersion()} (https://github.com/repairman29/upshift-cli)`;
 }

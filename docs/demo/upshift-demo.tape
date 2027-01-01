@@ -25,11 +25,9 @@ Set Theme "Catppuccin Mocha"
 Set TypingSpeed 35ms
 Set WaitTimeout 60s
 
-# Keep the demo off the network for everything but the npm registry:
-# the best-effort upgrade signal (reportUpgradeSignal) goes to a closed port.
-Env UPSHIFT_API_URL "http://127.0.0.1:9"
-Env UPSHIFT_API_TOKEN ""
-Env UPSHIFT_CREDITS_ENDPOINT ""
+# Telemetry is off by default; clear optional webhook/API env vars for a clean recording.
+Env UPSHIFT_TELEMETRY "0"
+Env UPSHIFT_API_URL ""
 Env UPSHIFT_AUDIT_URL ""
 Env NO_UPDATE_NOTIFIER "1"
 Env npm_config_fund "false"

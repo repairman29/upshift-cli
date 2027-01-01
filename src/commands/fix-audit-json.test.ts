@@ -1,7 +1,7 @@
 /**
- * `--json` contract for `upshift fix` and `upshift audit`: stdout carries exactly one JSON document,
- * with the same schema when there is nothing to report, and `{ error: { code, message } }` plus
- * exit 1 on failure. Hosted-credit notices go to stderr.
+ * `--json` contract for `upshift fix`, `upshift audit`, `upshift support`, and hidden billing tombstones:
+ * stdout carries exactly one JSON document, with the same schema when there is nothing to report, and
+ * `{ error: { code, message } }` plus exit 1 on failure.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
@@ -9,14 +9,11 @@ import os from "os";
 import path from "path";
 import OpenAI from "openai";
 
-// credits.js reads os.homedir() lazily: point it at a throwaway dir before anything runs.
-process.env.HOME = mkdtempSync(path.join(os.tmpdir(), "upshift-json-home-"));
-
 import { fixCommand } from "./fix.js";
 import { auditCommand } from "./audit.js";
+import { supportCommand, tombstoneBillingCommand, TOMBSTONE_BILLING_MESSAGE } from "./support.js";
 import { completeAI } from "../lib/ai.js";
 import { runCommand } from "../lib/exec.js";
-import { consumeCredit } from "../lib/credits.js";
 
 vi.mock("../lib/exec.js", () => ({
   runCommand: vi.fn().mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 }),
@@ -34,10 +31,8 @@ const AI_ENV = [
   "ANTHROPIC_API_KEY",
   "GEMINI_API_KEY",
   "OLLAMA_HOST",
-  "UPSHIFT_API_TOKEN",
-  "UPSHIFT_AI_URL",
-  "UPSHIFT_CREDITS_ENDPOINT",
-  "UPSHIFT_ORG",
+  "UPSHIFT_AI_PROVIDER",
+  "UPSHIFT_LOCAL_MODEL",
 ];
 
 const ai = vi.mocked(completeAI);
@@ -95,11 +90,16 @@ beforeEach(() => {
   vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
     throw new ExitError(code);
   }) as never);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("not found", { status: 404 }))
+  );
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -154,7 +154,7 @@ describe("upshift fix --json", () => {
     ["an empty reply", ""],
     ["a JSON object instead of an array", '{"pattern":"a"}'],
     ["entries without pattern/replacement", '[{"description":"x"}]'],
-  ])("unusable AI reply (%s): AI_BAD_RESPONSE, exit 1 — never a false 'no changes'", async (_why, reply) => {
+  ])("unusable AI reply (%s): AI_BAD_RESPONSE, exit 1 - never a false 'no changes'", async (_why, reply) => {
     vi.stubEnv("OPENAI_API_KEY", "sk-test");
     ai.mockResolvedValueOnce(reply);
     expect(await runCli(fixCommand(), FIX_ARGS)).toBe(1);
@@ -259,29 +259,29 @@ describe("upshift audit --json", () => {
   });
 });
 
-describe("hosted-credit notices never touch stdout", () => {
-  function setBalance(balance: number) {
-    const file = path.join(os.homedir(), ".upshift", "credits.json");
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ balance, updatedAt: new Date().toISOString() }));
-  }
+describe("upshift support & hidden SaaS billing tombstones", () => {
+  it("upshift support prints a warm 4-line note and supports --json", async () => {
+    expect(await runCli(supportCommand(), [])).toBe(0);
+    expect(out.trim().split("\n")).toHaveLength(4);
+    expect(out).toContain("Upshift is free and Apache-2.0. Paying unlocks nothing.");
+    expect(out).toContain("https://github.com/repairman29/upshift-cli#support");
 
-  beforeEach(() => {
-    vi.stubEnv("UPSHIFT_API_TOKEN", "tok");
-    vi.stubEnv("UPSHIFT_AI_URL", "https://ai.upshiftai.dev");
+    out = "";
+    expect(await runCli(supportCommand(), ["--json"])).toBe(0);
+    expect(json()).toMatchObject({
+      name: "upshift-cli",
+      license: "Apache-2.0",
+      free: true,
+      supportUrl: "https://github.com/repairman29/upshift-cli#support",
+    });
   });
 
-  it("low-balance warning goes to stderr", async () => {
-    setBalance(3);
-    await consumeCredit("fix", 1);
-    expect(out).toBe("");
-    expect(err).toMatch(/2 hosted credits remaining/);
-  });
-
-  it("out of credits: message on stderr, exit 2, stdout untouched", async () => {
-    setBalance(0);
-    await expect(consumeCredit("fix", 3)).rejects.toThrow(ExitError);
-    expect(out).toBe("");
-    expect(err).toMatch(/Not enough hosted AI credits \(need 3\)/);
-  });
+  it.each(["credits", "buy-credits", "subscribe", "status"])(
+    "tombstone command '%s' exits 0 with the exact removal notice even when legacy flags are passed",
+    async (cmdName) => {
+      out = "";
+      expect(await runCli(tombstoneBillingCommand(cmdName), ["--pack", "small", "--json"])).toBe(0);
+      expect(out.trim()).toBe(TOMBSTONE_BILLING_MESSAGE);
+    }
+  );
 });

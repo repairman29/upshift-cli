@@ -33,11 +33,14 @@ async function run(args: string[]): Promise<{ out: string; err: string; exitCode
 describe("upshift migrate (command)", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("--list without a package lists every bundled template (the CLI's own hint suggests this)", async () => {
+  it("--list without a package lists every bundled template and labels [codemod] vs [guide] honestly", async () => {
     const { out, exitCode } = await run(["--list"]);
     expect(exitCode).toBeUndefined();
     expect(out).toContain("Available migration templates");
     expect(out).toContain("react-18-to-19");
+    expect(out).toContain("[codemod]");
+    expect(out).toContain("eslint-8-to-9");
+    expect(out).toContain("[guide]");
     expect(out).toContain("vue-2-to-3");
   });
 

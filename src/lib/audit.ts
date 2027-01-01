@@ -1,7 +1,6 @@
 import chalk from "chalk";
 import ora from "ora";
 import { runCommand } from "./exec.js";
-import { consumeCredit } from "./credits.js";
 import {
   type AIProviderConfig,
   completeAI,
@@ -16,6 +15,8 @@ export type AuditOptions = {
   json?: boolean;
   ai?: boolean;
   fix?: boolean;
+  provider?: string;
+  model?: string;
 };
 
 export type Vulnerability = {
@@ -68,15 +69,19 @@ export async function runAudit(options: AuditOptions): Promise<void> {
 
     spinner.succeed(`Found ${auditData.vulnerabilities.length} vulnerabilities`);
 
-    // Get AI remediation if requested (only check/meter AFTER audit finds vulnerabilities)
+    // Get AI remediation if requested (only check AFTER audit finds vulnerabilities)
     if (options.ai) {
-      const provider = resolveAIProvider();
+      let provider: AIProviderConfig | null;
+      try {
+        provider = resolveAIProvider(process.env, { provider: options.provider, model: options.model });
+      } catch (err) {
+        throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), {
+          code: "AI_NOT_CONFIGURED",
+        });
+      }
       if (!provider) {
         auditData.aiRemediation = formatMissingAIMessage("remediation");
       } else {
-        if (provider.metered) {
-          await consumeCredit("audit", 2);
-        }
         const aiSpinner = ora("Generating AI remediation plan...").start();
         try {
           auditData.aiRemediation = await getAIRemediation(auditData, provider);

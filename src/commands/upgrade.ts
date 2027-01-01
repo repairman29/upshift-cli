@@ -18,6 +18,7 @@ export function upgradeCommand(): Command {
     .option("--dry-run", "Show planned changes without modifying files", false)
     .option("-y, --yes", "Skip confirmation prompts")
     .option("--skip-tests", "Skip running tests after upgrade")
+    .option("--ignore-scripts", "Do not run lifecycle scripts during package installation")
     .option(
       "--isolate",
       "Batch mode (npm/yarn/pnpm/bun): install and test each package on its own; revert only the ones that fail"
@@ -65,6 +66,7 @@ Examples:
             dryRun: options.dryRun,
             yes: options.yes,
             skipTests: options.skipTests,
+            ignoreScripts: options.ignoreScripts,
             isolate: options.isolate,
             reportPath: options.report,
             exclude: options.exclude,
@@ -109,6 +111,7 @@ Examples:
           dryRun: options.dryRun,
           yes: options.yes,
           skipTests: options.skipTests,
+          ignoreScripts: options.ignoreScripts,
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error";

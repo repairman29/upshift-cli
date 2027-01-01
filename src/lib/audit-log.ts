@@ -1,9 +1,8 @@
 /**
- * Optional audit event emission for platform (Team/Enterprise).
- * When UPSHIFT_AUDIT_URL is set, the CLI POSTs events after upgrade/fix/scan-upload.
- * Point it at the billing server `POST /audit/ingest` (Bearer `UPSHIFT_API_TOKEN` must match
- * `UPSHIFT_API_KEYS` on the server) to append JSON lines to `~/.upshift/audit-ingest.jsonl`.
- * No-op if URL is not set.
+ * Optional self-hosted audit event webhook emission.
+ * When `UPSHIFT_AUDIT_URL` is explicitly configured, the CLI POSTs JSON events after
+ * `upgrade`, `fix`, or `scan` report uploads (sending `Authorization: Bearer <UPSHIFT_API_TOKEN>`
+ * only if set). Completely disabled (no-op) when `UPSHIFT_AUDIT_URL` is unset.
  */
 
 import { fetchWithTimeout } from "./http.js";

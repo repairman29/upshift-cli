@@ -26,7 +26,7 @@ describe("pr-description --from-report", () => {
     expect(md).toContain("| `@s/b` | 2.0.0 | 2.0.1 | patch |");
     expect(md).toContain("### Held back");
     // reason is flattened to one line and table pipes are escaped
-    expect(md).toContain("- `c` 3.0.0 → 3.1.0 (minor): tests failed — expected \\| got 2");
+    expect(md).toContain("- `c` 3.0.0 → 3.1.0 (minor): tests failed - expected \\| got 2");
     expect(md).toContain("Each upgrade was tested on its own");
     expect(md).toContain("`upshift upgrade --all-minor --report`");
   });
@@ -48,7 +48,7 @@ describe("pr-description --from-report", () => {
       ],
     });
     expect(md).toContain(
-      "- `@stripe/stripe-js` 5.2.0 → 5.9.0 (minor): peer-dependency conflict — @stripe/react-stripe-js"
+      "- `@stripe/stripe-js` 5.2.0 → 5.9.0 (minor): peer-dependency conflict - @stripe/react-stripe-js"
     );
     expect(md).toContain("- `d` 1.0.0 → 1.0.1 (patch): not attempted");
   });

@@ -1,47 +1,28 @@
 # Test depth ledger
 
-A passing suite proves exactly what it asserts and nothing more. This ledger
-names, for every suite, its depth tier AND its known gaps - so "tests pass"
-never silently overstates what was verified. It updates in the same commit as
-the suites it describes.
+A passing suite proves what it asserts and nothing more. This ledger records each key suite's depth tier and remaining gaps so "tests pass" never overstates verification.
 
-Tiers: **D1** smoke (it runs / sane shape) · **D2** happy path (real flow,
-state asserted) · **D3** edges (failure modes, boundaries, idempotence) ·
-**D4** adversarial (concurrency, malformed/abusive input).
+Tiers: **D1** smoke (runs / valid shape) · **D2** happy path (real flow, state asserted) · **D3** edges (failure modes, boundaries, idempotence) · **D4** adversarial (fault injection, malformed or hostile input).
 
 ## Where tests run
 
-CI (added 2026-08-02, this repo previously had **no workflows**): lint + unit
-tests + build + `--version` smoke on every push/PR. The corpus sweep
-(`npm run test:corpus`) is manual. The full end-to-end harness (CLI commands
-against fixtures, browser tests for the website) runs in the upstream
-development repository before releases are published here - a green checkout
-of THIS repo has been unit-tested and smoke-built, not e2e'd.
+CI runs lint, typecheck, unit tests, build, and CLI smoke tests on `ubuntu-latest` (Node 22 and 24) plus an installed-tarball check on Node 20.17.0 (the `engines.node` floor); macOS (`Darwin arm64`) and Windows 11 (`win32 x64`, Node 24.4) were verified via dedicated unit tests and live tarball smoke runs. `npm run bench:replay` runs 50 real-npm breaking-upgrade scenarios against a loopback registry offline.
 
 ## Suites
 
-| Suite | Depth | What it actually proves | Gaps |
+| Suite | Depth | What it proves | Remaining gaps |
 |---|---|---|---|
-| `src/lib/validate.test.ts` (16) | D3–D4-lite | input schemas reject empties, oversize names, shell metacharacters, null-byte paths, non-UUID org ids; `validateOrExit` exits 1 on failure | rejection lists are enumerated, not fuzzed; no unicode-normalization cases; schemas tested in isolation, not at the CLI boundary |
-| `src/lib/config.test.ts` (23) | D2–D3 | testCommand string/array forms, cwd cache isolation, file precedence, malformed file warning & fallthrough, nested merges (approval, upgradePolicy, registry), defaultMode passthrough | value validation (no schema checks on fields); env-var expansion of registry.token; concurrency / cache invalidation across process boundaries |
-| `src/lib/credits.test.ts` (9) | D2–D3 | balance init/add/reset/consume; insufficient balance exits 2; org-remote consume path + per-user fallback (fetch mocked) | **fixed 2026-08-02: the suite previously deleted the REAL `~/.upshift/credits.json` of whoever ran `npm test`** - now redirected to a temp HOME; concurrent consumes (file race) untested; remote path is mock-only |
-| `src/lib/package-manager.test.ts` (31) | D2–D3 | detection precedence (pnpm>yarn>npm>bare package.json), outdated parsers (npm/yarn/pnpm) and exit code allowlists, audit fix rejection, command/lockfile helpers, `getAddArgs` keeps exact/~ ranges and devDependency placement across npm/yarn/pnpm, `installPackage` passes them through | workspace-monorepo detection in monorepo.ts untested; parsers tested on hand-written fixtures |
-| `src/lib/version-bump-kind.test.ts` (4) | D2 | semver bump classification | pre-release/build-metadata edge tags untested |
-| `src/lib/audit-log.test.ts` (5) | D2 | audit entries written/read | log rotation/corruption recovery untested |
-| `src/lib/notifications.test.ts` (12) | D2–D3 | payload formatting (Slack, Discord, generic webhook), non-2xx status and thrown fetch failure capture, multi-channel resilience, pure scan and upgrade notification helpers | real Slack/Discord endpoints, retries, the scan path in runNotify (:110-138) |
-| `src/lib/rollback.test.ts` (11) | D2–D3 | package manager reinstall matching restored lockfile (npm, yarn, pnpm), lexically latest stamp resolution, missing backups dir handling, non-TTY terminal exit without --yes, clean all confirmation flags, listBackups output | a real install, interactive select flows beyond one mocked choice, concurrent rollbacks, the in-upgrade rollback path (upgrade.ts:290-310) |
-| `src/lib/batch-upgrade.test.ts` (17) | D2–D3 | target selection (exact pins, missing `current` on fresh checkouts, latest-is-major fallback to wanted, same-version drop, all/minor/patch), failure-reason extraction, exit codes; `runBatchUpgrade` against a fake npm: `--isolate` keeps passing upgrades and restores package.json for the failing one, whole-batch rollback without it, install failure recorded with reason, dry-run installs nothing, non-TTY without `--yes` refuses, report file matches return value | the package manager is faked (`runCommand` mocked), so real npm/yarn/pnpm save behavior is verified only by the manual runs recorded in the PR; Python/Ruby/Go batch paths not exercised; `upgradePolicy.blockRisk` filter untested |
-| `src/commands/pr-description.test.ts` (3) | D2 | `--from-report` markdown: upgraded table, held-back reasons (flattened, pipes escaped), testing note per outcome, empty run, title override; report v1 validation | the scan-based (pending) description path is untested |
-| `tests/corpus` + `scripts/corpus-smoke.mjs` | scenario, manual | scan behavior across a corpus of real-world repos | no schedule - runs only when someone remembers; no committed pass/fail ledger |
-| `src/docs.test.ts` (24) | D3 | every tracked `*.md` (README, CONTRIBUTING, CHANGELOG, DEPTH, migrations/, any docs/) links only to the public `repairman29/upshift-cli` repo (also package.json, action.yml, non-test `src/`); relative links and `#anchors` resolve; README badges name this package/repo and an existing workflow; Install shows `npx upshift-cli@latest` and the Node minimum matching `engines.node` and doctor's `MIN_NODE_VERSION`; every `upshift …` example in code blocks/inline code uses a real command and flag (checked against `createProgram()`); README lists every command. Self-tests prove each check fails on a planted regression | external URLs are not fetched (no network in unit tests), so a dead third-party or upshiftai.dev link passes; positional arguments and flag values are not validated; only `upshift`/`npx upshift-cli` invocations are recognised |
-| `src/release-candidate.test.ts` (17) | D3 | the real `publish-guard.mjs` refuses push-triggered, local and non-`main` publishes and is first in `prepublishOnly`; the real `audit-tarball.mjs` rejects planted tokens, private addresses, home paths, unexpected files, symlinks and missing files in fixture tarballs without printing the match; version, lockfile, dated CHANGELOG heading and Apache-2.0 agree | the audit matches known token formats only; the real tarball is audited by `prepack` (CI packs it), not by this suite; no real publish is exercised |
-| `src/lib/migrate.test.ts` (7) | D2–D3 | shipped templates schema & step validity, stem/name lookup and rejection, custom file loading & error cases, applyTemplate dry-run & directory skips | `--submit` network path untested; real codemods on real projects untested; `--template-file` resolution beyond one case untested |
-
-## Honest state
-
-Unit coverage of validation and credit logic is genuinely D2–D3. What this
-repo cannot see: `upshift upgrade`'s mutating behavior against a real package manager (batch mode is covered against a fake npm only),
-multi-language scan paths, and anything requiring the platform API (remote
-credits are tested against mocks only). Treat local green as "the logic
-units hold", not "the CLI is release-verified" - release verification happens
-upstream before publish.
+| `src/lib/validate.test.ts` & `validate-edge.test.ts` | D3-D4-lite | Input schemas reject empties, oversize names, shell metacharacters, null-byte paths; `validateOrExit` exits 1 | Enumerated adversarial inputs rather than property-based fuzzing |
+| `src/lib/config.test.ts` | D2-D3 | `testCommand` string/array forms, per-cwd caching, file precedence, UTF-8 BOM handling, malformed JSON/type warnings, nested merges, clean template without dead `$schema` | Env-var expansion of `registry.token` across processes |
+| `src/lib/exec.test.ts` | D3 | Subprocess stdout/stderr/exit codes, friendly `ENOENT`, `killActiveChildren`, and Windows `.cmd`/`.bat` CVE-2024-27980-safe `ComSpec` quoting + CWE-426 `PATH`-only lookup + control-char rejection | GitHub Actions CI runs on `ubuntu-latest` (Node 20.17, 22, 24); macOS (`Darwin arm64`) and Windows 11 (`win32 x64`, Node 24.4) were verified via dedicated unit tests and live tarball smoke runs |
+| `src/lib/telemetry.test.ts` | D3 | Default-off (`false`) policy, opt-in requiring both `UPSHIFT_TELEMETRY=1`/`"telemetry": true` and `UPSHIFT_API_URL`, `CI`/`DO_NOT_TRACK`/`"private": true`/scoped custom-registry suppression, identical source and bundled `reportUpgradeSignal` behavior | Self-hosted telemetry server responses are mocked |
+| `src/lib/ai-byok.test.ts` & `ai-errors.test.ts` | D3 | BYOK OpenAI (`gpt-4.1-mini`), Anthropic, Gemini, Ollama, and custom `OPENAI_BASE_URL` (including `UPSHIFT_AI_PROVIDER`, `--provider`/`--model`, `UPSHIFT_LOCAL_MODEL`, and `/v1/models` auto-discovery), secret-redacted provider error classification, and strict `explain --ai --json` exit-1 JSON errors | Uses a local HTTP mock AI server rather than live third-party cloud APIs |
+| `src/lib/fix-corruption-and-evidence.test.ts` | D3-D4-lite | Virtual-buffer AST import insertion + downstream regex/literal edits with zero line-shift corruption, multiple same-line edits without clobbering, redacted changelog/error prompt grounding, cloud BYOK zero-source-code default vs `--send-code`/local model snippets, byte-exact `--rollback-on-fail`, and dirty git tree refusal | Evaluates deterministic mock AI pattern responses rather than live LLM pattern quality |
+| `src/lib/package-manager.test.ts` & `package-manager-bun.test.ts` | D2-D3 | Lockfile and `packageManager` precedence across npm/yarn/pnpm/bun, outdated parsers, exact/`~` range and `devDependencies` preservation, `--ignore-scripts` forwarding | Hand-written outdated fixtures for pnpm/bun |
+| `src/lib/backup.test.ts` & `rollback.test.ts` & `rollback-peers.test.ts` | D3 | Atomic manifest backup/restore, removal of newly created lockfiles, workspace-root lockfile restore, automatic `.upshift/.gitignore` creation, peer-safe backup selection, dirty-file overwrite warning/force flag | Package manager reinstall mocked in unit tests (real npm reinstall covered in `replay-lab`) |
+| `src/lib/batch-upgrade*.test.ts` | D3 | Candidate selection, `--exclude` patterns, `--isolate` per-package test & peer-conflict rollback, non-TTY refusal without `--yes`, `schemaVersion: 1` batch report and `verification` state | Real package-manager installs covered for npm in `replay-lab`; Yarn/pnpm/Bun mocked |
+| `src/lib/upgrade-adapters.test.ts` | D2-D3 | Python (`uv.lock` refusal, `requirements.txt` pin/range updating + `pip install -r`, Poetry `--to`), Ruby (`Gemfile` `--to` constraint update), Go (`go get` targets), awaited rollbacks, and clean Rust scan-only error | Subprocesses (`pip`, `poetry`, `bundle`, `go`) are mocked |
+| `src/lib/migrate.test.ts` & `migration-templates.test.ts` | D3 | Every shipped `migrations/*.json` template schema, AST `react-18-19` argument reordering, `.vue` `<script>` block rewriting, `[codemod]` vs `[guide]` classification | Covers bundled templates; real framework builds are not run in unit tests |
+| `src/docs.test.ts` | D3 | All tracked `*.md` files, `package.json`, `action.yml`, and CLI source contain zero private-repo or dead legacy SaaS links, valid relative links/anchors, valid `upshift` commands/flags, and complete visible command coverage in `README.md` | External third-party `https://` URLs are not fetched over the network during unit tests |
+| `src/release-candidate.test.ts` | D3 | `publish-guard.mjs` blocks non-manual publishes; `audit-tarball.mjs` enforces the 5-entry file allowlist and 13 secret/private-IP/path rules; `package.json`, lockfile, dated `CHANGELOG.md`, and `LICENSE` match | Real npm OIDC publish only runs in GitHub Actions Release workflow |
+| `src/replay-lab.test.ts` + `tests/replay-lab/run.mjs` | D4 | 50 breaking upgrades executed with real `npm` against a loopback registry plus 6 seeded fault injections (`lockfile-byte`, `stray-file`, `false-passed`, `dropped-case`, `unproven-fix`, `external-request`) | npm ecosystem only; stub packages rather than full upstream tarballs |
