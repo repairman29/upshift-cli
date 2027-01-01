@@ -207,4 +207,32 @@ describe("runBatchUpgrade --isolate: peer-dependency conflicts roll back cleanly
     expect(installs.map(([, a]) => a[1])).toEqual(["@stripe/stripe-js@5.9.0"]);
     expect(batchExitCode(report)).toBe(1);
   });
+
+  it("a v1 lockfile rewritten by the revert's own reinstall is put back byte-for-byte", async () => {
+    const before = JSON.stringify({ lockfileVersion: 1, dependencies: {} });
+    writeFileSync(lockPath(), before);
+    outdated = { "@stripe/stripe-js": outdated["@stripe/stripe-js"] };
+    const npm = vi.mocked(runCommand).getMockImplementation()!;
+    vi.mocked(runCommand).mockImplementation(async (cmd, args, cwd) => {
+      if (args[0] === "install" && !args[1]) writeFileSync(lockPath(), '{"lockfileVersion":3}');
+      return npm(cmd, args, cwd);
+    });
+    await runBatchUpgrade({ cwd: dir, mode: "minor", yes: true, isolate: true });
+    expect(readFileSync(lockPath(), "utf8")).toBe(before);
+  });
+
+  it("the report says unverified, never passed, when no real test ran", async () => {
+    outdated = { lodash: outdated.lodash };
+    const pkg = { ...initialPkg, scripts: { test: 'echo "Error: no test specified" && exit 1' } };
+    writeFileSync(pkgPath(), JSON.stringify(pkg));
+    const none = await runBatchUpgrade({ cwd: dir, mode: "minor", yes: true });
+    expect([none.tests, none.verification, none.upgraded.length]).toEqual(["none", "unverified", 1]);
+
+    writeFileSync(pkgPath(), JSON.stringify(initialPkg));
+    const skipped = await runBatchUpgrade({ cwd: dir, mode: "minor", yes: true, skipTests: true });
+    expect([skipped.tests, skipped.verification]).toEqual(["skipped", "unverified"]);
+
+    const passed = await runBatchUpgrade({ cwd: dir, mode: "minor", yes: true });
+    expect([passed.tests, passed.verification]).toEqual(["passed", "passed"]);
+  });
 });

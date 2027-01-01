@@ -34,6 +34,7 @@
     "test:unit": "vitest run",
     "verify": "npm run lint && npm test && npm run build",
     "test:corpus": "npm run build && node scripts/corpus-smoke.mjs",
+    "bench:replay": "npm run build && node tests/replay-lab/run.mjs",
     "typecheck": "tsc --noEmit -p .",
     "lint": "eslint src/",
     "lint:fix": "eslint src/ --fix",

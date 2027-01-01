@@ -1,0 +1,656 @@
+{
+  "schemaVersion": 1,
+  "benchmark": "upshift replay lab",
+  "scope": "npm only; stub packages modelled on documented breaking changes, not the real packages",
+  "cliVersion": "0.6.0",
+  "fixturesSha256": "320e345a3fff34eaca6a32f3b215ef77327fa1be870a5b102f2df8e9e7fe6ffa",
+  "environment": {
+    "node": "20.20.2",
+    "npm": "10.8.2",
+    "platform": "linux"
+  },
+  "pass": true,
+  "casesRun": {
+    "n": 50,
+    "d": 50
+  },
+  "rates": {
+    "exactRestore": {
+      "n": 38,
+      "d": 38
+    },
+    "installedVersionsRestored": {
+      "n": 37,
+      "d": 38
+    },
+    "unverifiedDetection": {
+      "n": 6,
+      "d": 6
+    },
+    "fix": {
+      "n": 8,
+      "d": 24
+    },
+    "safeUpgradesKept": {
+      "n": 4,
+      "d": 4
+    }
+  },
+  "falsePassed": 0,
+  "gates": {
+    "all-cases-ran": {
+      "pass": true,
+      "problems": []
+    },
+    "expected-results": {
+      "pass": true,
+      "problems": []
+    },
+    "restored-bytes": {
+      "pass": true,
+      "problems": []
+    },
+    "no-stray-files": {
+      "pass": true,
+      "problems": []
+    },
+    "installed-versions": {
+      "pass": true,
+      "problems": []
+    },
+    "no-false-verification": {
+      "pass": true,
+      "problems": []
+    },
+    "fix-proven": {
+      "pass": true,
+      "problems": []
+    },
+    "offline": {
+      "pass": true,
+      "problems": []
+    },
+    "nonzero-denominators": {
+      "pass": true,
+      "problems": []
+    }
+  },
+  "cases": [
+    {
+      "id": "major-chalk-5",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-node-fetch-3",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-uuid-8",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-glob-9",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-commander-7",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-express-5",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-joi-16",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-mongoose-7",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-redis-4",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-eslint-9",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-zod-4",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "major-vue-3-data-object",
+      "group": "major-api",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "template-react-render",
+      "group": "template-fix",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": true
+    },
+    {
+      "id": "template-react-hydrate",
+      "group": "template-fix",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": true
+    },
+    {
+      "id": "template-react-both-calls",
+      "group": "template-fix",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": true
+    },
+    {
+      "id": "template-react-two-files",
+      "group": "template-fix",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": true
+    },
+    {
+      "id": "template-vue-single-quotes",
+      "group": "template-fix",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": true
+    },
+    {
+      "id": "template-vue-double-quotes",
+      "group": "template-fix",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": true
+    },
+    {
+      "id": "template-vue-separate-mount",
+      "group": "template-fix",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": true
+    },
+    {
+      "id": "template-vue-two-apps",
+      "group": "template-fix",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": true
+    },
+    {
+      "id": "peer-react-alone",
+      "group": "peer",
+      "outcome": "upgraded",
+      "verification": "passed",
+      "realTestRuns": [
+        0
+      ],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "peer-react-dom-alone",
+      "group": "peer",
+      "outcome": "rolled_back",
+      "verification": null,
+      "realTestRuns": [],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "peer-angular-common-alone",
+      "group": "peer",
+      "outcome": "rolled_back",
+      "verification": null,
+      "realTestRuns": [],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "peer-typescript-eslint-8",
+      "group": "peer",
+      "outcome": "rolled_back",
+      "verification": null,
+      "realTestRuns": [],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "peer-batch-stripe-js-6",
+      "group": "peer",
+      "outcome": "rolled_back",
+      "verification": null,
+      "realTestRuns": [],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "peer-batch-vite-5",
+      "group": "peer",
+      "outcome": "rolled_back",
+      "verification": null,
+      "realTestRuns": [],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "peer-batch-isolate-mixed",
+      "group": "peer",
+      "outcome": "partial",
+      "verification": "passed",
+      "realTestRuns": [
+        0
+      ],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "peer-batch-legacy-peer-deps",
+      "group": "peer",
+      "outcome": "rolled_back",
+      "verification": null,
+      "realTestRuns": [],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "lock-v1",
+      "group": "lockfile",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "lock-v2",
+      "group": "lockfile",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "lock-v3",
+      "group": "lockfile",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "lock-none",
+      "group": "lockfile",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": false,
+      "fixed": null
+    },
+    {
+      "id": "lock-crlf",
+      "group": "lockfile",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "lock-no-final-newline",
+      "group": "lockfile",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "lock-shrinkwrap",
+      "group": "lockfile",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "lock-workspace-root",
+      "group": "lockfile",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": null
+    },
+    {
+      "id": "unverified-no-test-script",
+      "group": "unverified",
+      "outcome": "upgraded",
+      "verification": "unverified",
+      "realTestRuns": [],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "unverified-no-scripts",
+      "group": "unverified",
+      "outcome": "upgraded",
+      "verification": "unverified",
+      "realTestRuns": [],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "unverified-empty-script",
+      "group": "unverified",
+      "outcome": "upgraded",
+      "verification": "unverified",
+      "realTestRuns": [],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "unverified-npm-placeholder",
+      "group": "unverified",
+      "outcome": "upgraded",
+      "verification": "unverified",
+      "realTestRuns": [],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "unverified-skip-tests",
+      "group": "unverified",
+      "outcome": "upgraded",
+      "verification": "unverified",
+      "realTestRuns": [],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "unverified-batch",
+      "group": "unverified",
+      "outcome": "upgraded",
+      "verification": "unverified",
+      "realTestRuns": [],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "minor-esbuild-0.17",
+      "group": "breaking-minor",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "minor-class-validator-0.14",
+      "group": "breaking-minor",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "minor-class-transformer-0.3.2",
+      "group": "breaking-minor",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "minor-three-0.125",
+      "group": "breaking-minor",
+      "outcome": "rolled_back",
+      "verification": "failed",
+      "realTestRuns": [
+        1
+      ],
+      "restoredExactly": true,
+      "installedVersionsRestored": true,
+      "fixed": false
+    },
+    {
+      "id": "control-patch",
+      "group": "control",
+      "outcome": "upgraded",
+      "verification": "passed",
+      "realTestRuns": [
+        0
+      ],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "control-major-unaffected",
+      "group": "control",
+      "outcome": "upgraded",
+      "verification": "passed",
+      "realTestRuns": [
+        0
+      ],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "control-exact-dev-pin",
+      "group": "control",
+      "outcome": "upgraded",
+      "verification": "passed",
+      "realTestRuns": [
+        0
+      ],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    },
+    {
+      "id": "control-batch-minor",
+      "group": "control",
+      "outcome": "upgraded",
+      "verification": "passed",
+      "realTestRuns": [
+        0
+      ],
+      "restoredExactly": null,
+      "installedVersionsRestored": null,
+      "fixed": null
+    }
+  ]
+}

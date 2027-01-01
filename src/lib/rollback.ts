@@ -4,7 +4,7 @@ import { existsSync, readdirSync, rmSync } from "fs";
 import path from "path";
 import { select, confirm } from "@inquirer/prompts";
 import { reinstallDependencies, resolvePackageManager } from "./package-manager.js";
-import { describeBackupFiles, describeBackupUpgrade, restoreBackupFiles } from "./backup.js";
+import { describeBackupFiles, describeBackupUpgrade, restoreAfterReinstall, restoreBackupFiles } from "./backup.js";
 import { backupPeerConflicts, findConsistentBackup, formatPeerConflict } from "./rollback-peers.js";
 
 export type RollbackOptions = {
@@ -275,6 +275,8 @@ async function restoreBackup(cwd: string, backup: BackupInfo): Promise<void> {
       } catch (err) {
         reinstallError = err instanceof Error ? err.message : String(err);
       }
+      const drift = restoreAfterReinstall(cwd, backup.path);
+      if (drift.length > 0) reinstallError ??= `The reinstall changed ${drift.join(", ")}`;
     }
 
     if (reinstallError) {

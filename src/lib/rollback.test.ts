@@ -3,6 +3,7 @@ import { writeFileSync, mkdirSync, rmSync, existsSync, readFileSync } from "fs";
 import path from "path";
 import os from "os";
 import { runRollback, listBackups } from "./rollback.js";
+import { createManifestBackup } from "./backup.js";
 import { runCommand } from "./exec.js";
 import { confirm, select } from "@inquirer/prompts";
 
@@ -43,6 +44,21 @@ describe("rollback", () => {
     expect(restoredPkg.name).toBe("restored-npm");
     expect(existsSync(path.join(TMP, "package-lock.json"))).toBe(true);
     expect(runCommand).toHaveBeenCalledWith("npm", ["install"], TMP);
+  });
+
+  it("removes a lockfile the reinstall creates when the backup recorded none", async () => {
+    writeFileSync(path.join(TMP, "package.json"), '{"name":"before"}');
+    createManifestBackup(TMP, [path.join(TMP, "package.json"), path.join(TMP, "package-lock.json")]);
+    writeFileSync(path.join(TMP, "package.json"), '{"name":"after"}');
+    vi.mocked(runCommand).mockImplementationOnce(async () => {
+      writeFileSync(path.join(TMP, "package-lock.json"), "{}");
+      return { stdout: "", stderr: "", exitCode: 0 };
+    });
+
+    await runRollback({ cwd: TMP, yes: true });
+
+    expect(readFileSync(path.join(TMP, "package.json"), "utf8")).toBe('{"name":"before"}');
+    expect(existsSync(path.join(TMP, "package-lock.json"))).toBe(false);
   });
 
   it("runRollback({cwd, yes: true}) restores yarn.lock and calls yarn install", async () => {

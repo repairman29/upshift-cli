@@ -42,6 +42,7 @@ npm run test:unit    # Unit tests (Vitest)
 - **Unit tests:** Pure helpers live next to the code as `src/**/*.test.ts`.
 - **Docs guard:** `src/docs.test.ts` fails if any Markdown file links to a repository other than the public `repairman29/upshift-cli`, has a broken relative link or anchor, or shows an `upshift` command/flag the CLI doesn't have. If you add or rename a command or flag, update README.md in the same PR.
 - **Corpus smoke (optional):** `npm run test:corpus` builds the CLI, shallow-clones the pinned public repos in `tests/corpus/repos.json`, and runs read-only `scan`. Requires network + git.
+- **Replay lab:** `npm run bench:replay` replays 50 breaking upgrades offline (about 4 minutes) and exits 1 if a gate is red. If you change upgrade, rollback or template behaviour, run it with `-- --check`; if the new results are intended, run it with `-- --write` and copy the results table into README.md. The unit tests run its fault-injection self-test.
 
 ## Linting & formatting
 

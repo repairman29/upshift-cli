@@ -6,6 +6,7 @@ import semver from "semver";
 import {
   resolvePackageManager,
   getOutdatedPackages,
+  getTestScript,
   installPackage,
   runTests,
   reinstallDependencies,
@@ -15,7 +16,7 @@ import {
 import { loadConfig, parseTestCommand } from "./config.js";
 import { assessRisk } from "./explain.js";
 import { getBackupFileList, tryRollback } from "./upgrade.js";
-import { createManifestBackup } from "./backup.js";
+import { backupDrift, createManifestBackup } from "./backup.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns, type ExcludedPackage } from "./exclude.js";
 import { detectEcosystem } from "./ecosystem.js";
 import { getPythonOutdated, getRubyOutdated, getGoOutdated } from "./ecosystem.js";
@@ -73,6 +74,11 @@ export type BatchReport = {
   failed: BatchFailure[];
   /** Outcome of the post-upgrade test run(s). "none" = no test command found. */
   tests: "passed" | "failed" | "skipped" | "none" | "not-run";
+  /**
+   * Whether a real test run checked the upgrades. "unverified" = packages were upgraded without one
+   * (`tests` is "none" or "skipped"); null = nothing was upgraded or tested. Set when the run finishes.
+   */
+  verification?: "passed" | "failed" | "unverified" | null;
   /** True when a failed test run caused every upgrade in the batch to be reverted. */
   rolledBack: boolean;
   /** Outdated packages skipped by --exclude or the config's `exclude`/`ignore` (always set by this version; absent in older reports). */
@@ -204,8 +210,9 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
             process.stdout.write(
               chalk.green("Rolled back to the previous state (package.json and lockfile restored).\n")
             );
-            report.upgraded = [];
           }
+          // Even if the reinstall failed, restored manifests mean no upgrade is applied any more.
+          if (backupDrift(options.cwd, backupDir).length === 0) report.upgraded = [];
           process.stdout.write(
             chalk.gray(
               "Next: Re-run with `--isolate` to test each package on its own and keep the ones that pass, or run `upshift explain <package> --ai` for breaking-change guidance.\n"
@@ -323,6 +330,7 @@ function snapshotFiles(files: string[]): (Buffer | null)[] {
 
 /**
  * Put every file back to its snapshot (deleting files the install created) and reinstall.
+ * The reinstall can itself create or rewrite a lockfile, so the snapshot is put back once more after it.
  * Returns false when the reinstall failed, i.e. node_modules may not match the restored lockfile.
  */
 export async function restoreSnapshot(
@@ -331,16 +339,21 @@ export async function restoreSnapshot(
   files: string[],
   snapshot: (Buffer | null)[]
 ): Promise<boolean> {
-  files.forEach((file, i) => {
-    const bytes = snapshot[i];
-    if (bytes) writeFileSync(file, bytes);
-    else if (existsSync(file)) rmSync(file, { force: true });
-  });
+  const putBack = () =>
+    files.forEach((file, i) => {
+      const bytes = snapshot[i];
+      const current = existsSync(file) ? readFileSync(file) : null;
+      if (bytes && !current?.equals(bytes)) writeFileSync(file, bytes);
+      else if (!bytes && current) rmSync(file, { force: true });
+    });
+  putBack();
   try {
     await reinstallDependencies(cwd, packageManager);
     return true;
   } catch {
     return false;
+  } finally {
+    putBack();
   }
 }
 
@@ -564,7 +577,18 @@ function truncate(s: string, max = 200): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
+/** What the finished run may claim: only a test run that really happened counts as "passed". */
+export function batchVerification(report: BatchReport): NonNullable<BatchReport["verification"]> | null {
+  if (report.tests === "passed" || report.tests === "failed") return report.tests;
+  return report.upgraded.length > 0 ? "unverified" : null;
+}
+
 function finish(options: BatchUpgradeOptions, report: BatchReport): BatchReport {
+  report.verification = batchVerification(report);
+  if (report.verification === "unverified") {
+    const why = report.tests === "skipped" ? "tests skipped with --skip-tests" : "no test command found";
+    process.stdout.write(chalk.yellow(`Verification: unverified (${why})\n`));
+  }
   if (options.reportPath) {
     writeFileSync(options.reportPath, JSON.stringify(report, null, 2) + "\n", "utf8");
     process.stdout.write(chalk.gray(`Report written to ${options.reportPath}\n`));
@@ -656,14 +680,6 @@ async function confirmOrRefuse(options: BatchUpgradeOptions, count: number): Pro
  */
 function createBackup(cwd: string, pm: PackageManager, lockRoot: string = cwd): string {
   return createManifestBackup(cwd, getBackupFileList(cwd, pm, lockRoot)).dir;
-}
-
-function getTestScript(cwd: string): string | null {
-  const packageJsonPath = path.join(cwd, "package.json");
-  if (!existsSync(packageJsonPath)) return null;
-  const raw = readFileSync(packageJsonPath, "utf8");
-  const pkg = JSON.parse(raw) as { scripts?: Record<string, string> };
-  return pkg.scripts?.test ?? null;
 }
 
 async function confirmUpgrade(count: number): Promise<boolean> {

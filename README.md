@@ -7,7 +7,7 @@
 
 **AI-powered dependency upgrades.** Stop reading changelogs. Let AI fix what breaks.
 
-Version-bump PRs (from Dependabot, Renovate, or manual bumps) leave the hard work on you: breaking changes, failed tests, and risky rollbacks. Upshift is the **after-the-bump layer**: it **explains** what changed, **suggests code fixes**, runs **your tests**, and **rolls back** automatically when a test fails (rollback needs a test script; if you don't have one, the CLI tells you and skips the gate).
+Version-bump PRs (from Dependabot, Renovate, or manual bumps) leave the hard work on you: breaking changes, failed tests, and risky rollbacks. Upshift is the **after-the-bump layer**: it **explains** what changed, **suggests code fixes**, runs **your tests**, and **rolls back** automatically when a test fails (rollback needs a test script; if you don't have one, the upgrade is reported as `unverified`, never as passed).
 
 > **Dependabot hands you the chore list. Upshift helps you actually finish it.**
 
@@ -190,7 +190,7 @@ upshift pr-description --from-report upshift-report.json --output pr-body.md
 - `--isolate` installs and tests **one package at a time** and reverts only the ones whose install or tests fail, so one breaking upgrade doesn't block the rest. Without it, a test failure rolls back the whole batch. (npm, yarn, pnpm; Python/Ruby/Go batches test once at the end.)
 - Upgrades keep how each dependency is declared: exact pins stay exact, `~` stays `~`, devDependencies stay devDependencies.
 - `--all-minor` upgrades exact pins within their major, and still applies in-range minor/patch updates to packages whose latest is a new major.
-- `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (each with `stage` and `reason`), `tests` and `rolledBack`.
+- `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (each with `stage` and `reason`), `tests`, `verification` and `rolledBack`. `verification` is `passed` or `failed` only when a real test run happened; upgrades nobody tested are `unverified`.
 - Pinned tooling (linters, compilers) stays put with an `exclude` list in `.upshiftrc.json`. No flags or post-processing are needed in the workflow; see [Excluding packages](#excluding-packages).
 - **Exit codes:** `0` when every planned upgrade landed, there was nothing to do, or every candidate was excluded. `1` when any upgrade failed, tests failed, the run was refused, or the outdated check itself failed (for example a registry auth error). A broken check is never reported as "up to date". With `--isolate`, a `1` can still leave passing upgrades applied. Commit them and read the report.
 
@@ -363,6 +363,28 @@ Every registry and API request has a timeout, so a dead proxy or a black-holed n
 - **Weekly upgrade PRs** from GitHub Actions: tested one package at a time, with a JSON report and a ready-made PR description
 - **Suggest** / **plan** ordered upgrades; **migration templates** (React, Next, Vue, …)
 - **Radar** reports for a **central dependency health** view
+
+## Replay lab: 50 breaking upgrades, measured
+
+`npm run bench:replay` runs the built CLI and real npm through 50 upgrade cases. Packages come from a registry on your own machine, so it needs no network once `npm ci` has run. Results for 0.6.0:
+
+| Measure | Result |
+|---|---|
+| Project files restored byte for byte after a failed upgrade | 38/38 (100%) |
+| Installed package versions restored after a failed upgrade | 37/38 (97%) |
+| Upgrades with no real test run reported as `unverified` | 6/6 (100%) |
+| Breaking changes fixed by a bundled template (no AI) | 8/24 (33%) |
+| Safe upgrades kept | 4/4 (100%) |
+
+What these numbers do and don't say:
+
+- **The packages are stubs.** Each one copies the shape of a documented breaking change (for example `ReactDOM.render` removed in React 19). The real packages were not tested.
+- **npm only.** Yarn and pnpm rollbacks are not measured here.
+- **The fix rate covers bundled [migration templates](migrations/README.md) only, not `fix` with AI.** 8 of the 24 cases were picked because a template exists for them, so don't read it as the share of real breakages Upshift fixes.
+- **The one version that didn't come back** is a project with no lockfile. Its files are restored exactly, but npm then installs the newest version in range. Commit a lockfile.
+- Results are judged from file hashes and the test processes that really ran, not from what Upshift prints. `npm run bench:replay -- --self-test` plants six faults and checks that each one is caught.
+
+Every case, its source link and the known gaps are in the [scorecard](tests/replay-lab/SCORECARD.md) ([JSON](tests/replay-lab/SCORECARD.json)).
 
 ## AI configuration
 

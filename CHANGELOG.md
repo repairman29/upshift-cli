@@ -17,8 +17,13 @@ Upshift 0.6.0 makes unattended upgrades safe to schedule. It works on fresh CI c
 - **Warning for negated exclude patterns.** `!eslint` is not supported. It matches nothing, and Upshift now says so instead of silently ignoring it.
 - **Weekly upgrade workflow.** The README has a GitHub Actions example (npm, pnpm, Yarn 2+, monorepos) built on `upgrade --all-minor --isolate --yes --report` and `pr-description --from-report`. The repo dogfoods it in `.github/workflows/upshift-weekly-upgrade.yml`. (#62)
 
+- **Replay lab.** `npm run bench:replay` (in the repo, not the npm package) replays 50 breaking upgrades offline and writes a JSON and Markdown [scorecard](tests/replay-lab/SCORECARD.md): files restored exactly, untested upgrades reported as `unverified`, and breaks fixed by a bundled template. The packages are stubs and it covers npm only.
+- **`verification` in the batch report.** `passed`, `failed`, `unverified`, or `null` when nothing was upgraded or tested.
+
 ### Fixes
 
+- **Untested upgrades are `unverified`.** With no test script, an empty one, npm's "no test specified" placeholder or `--skip-tests`, `upgrade` now ends with `Verification: unverified` and the reason. The audit log recorded these as `tests_failed` (Python, Ruby and Go: `success`). The placeholder used to run, fail and roll back every upgrade.
+- **Rollback restores files byte for byte.** The reinstall during a rollback could create a lockfile where there was none, or rewrite a version 1 lockfile. `upgrade`, `upgrade --isolate` and `rollback` now put the original files back after it and check them. If the reinstall fails or a file still differs, `upgrade` no longer says it rolled back. `npm-shrinkwrap.json` is backed up too.
 - **Security: `pr-description --clipboard` no longer runs shell commands.** The description was passed through `echo "..." | xclip` (`pbcopy` on macOS), so the shell executed everything in backticks: `npm test`, `upshift audit` and the package names. The text now goes to the clipboard tool's stdin, without a shell. Affects 0.5.9; until you upgrade, use `--output <file>`.
 - **`pr-description` honours exclusions.** It listed packages that `.upshiftrc.json` `exclude`/`ignore` leaves out of `plan` and batch `upgrade`. It also takes `--exclude <pattern>`. Skipped packages are named on stderr.
 - **`pr-description` shows its vulnerability note.** It read fields the scan never returns, so the note never appeared. It now gives the audit's count before the update, without claiming that the update fixes them.
