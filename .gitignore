@@ -8,5 +8,5 @@ dist/
 .upshift/
 coverage/
 
-# fleet coordination state (local, never commit)
+# local agent lock files (never commit)
 .chump-locks/

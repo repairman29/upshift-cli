@@ -2,7 +2,9 @@
 
 This is the release runbook for `upshift-cli` 0.6.0. What ships is in the [CHANGELOG](../CHANGELOG.md). In short, scheduled upgrades now work on fresh CI checkouts, in pnpm and Yarn 2+ monorepos, and with linters and compilers excluded, and a broken run never exits `0`.
 
-Publishing is automatic. [`release.yml`](../.github/workflows/release.yml) publishes to npm with trusted publishing (OIDC) when a `package.json` version that isn't on npm yet reaches `main`. It then tags the commit and creates a GitHub Release from the matching CHANGELOG section. **Don't run `npm publish` by hand.**
+**Merging does not publish.** Publishing is a separate, manual run of [`release.yml`](../.github/workflows/release.yml) on `main`. It publishes to npm with trusted publishing (OIDC), tags the commit and creates a GitHub Release from the matching CHANGELOG section. [`scripts/publish-guard.mjs`](../scripts/publish-guard.mjs) makes `npm publish` fail anywhere else, including on your machine.
+
+Current status and results: [RELEASE_CANDIDATE.md](../RELEASE_CANDIDATE.md).
 
 ## 1. Before the release PR
 
@@ -18,7 +20,8 @@ Publishing is automatic. [`release.yml`](../.github/workflows/release.yml) publi
   npm run build
   ```
 
-- [ ] Every user-facing change since 0.5.9 is in the `## 0.6.0 (unreleased)` section of `CHANGELOG.md`.
+- [ ] Every user-facing change since 0.5.9 is in the `## 0.6.0` section of `CHANGELOG.md`.
+- [ ] `npm run audit:tarball` (after the build) reports 0 findings. `npm pack` and `npm publish` also run it.
 - [ ] README examples still match the CLI. `src/docs.test.ts` fails on unknown commands or flags in any `upshift …` example and on broken links.
 - [ ] The weekly dogfood run ([`upshift-weekly-upgrade.yml`](../.github/workflows/upshift-weekly-upgrade.yml), `workflow_dispatch`) behaves as expected. It builds the CLI from the checkout and runs `upshift upgrade --all-minor --isolate`, so it always exercises the code on `main`.
 
@@ -40,7 +43,7 @@ The rehearsal also found that dating the CHANGELOG heading broke a link in this 
 
 ## 2. The release PR
 
-One PR, and nothing else in it. These commands (macOS or Linux, from a clean clone) do steps 1 to 3 and open it:
+For 0.6.0, the bump is in the release candidate PR, together with the publish guard and the tarball audit. If you need to redo it, these commands (macOS or Linux, from a clean clone) do steps 1 to 3 and open a PR:
 
 ```bash
 git fetch origin && git switch -c release/0.6.0 origin/main
@@ -57,7 +60,14 @@ What they do:
 2. In `CHANGELOG.md`, change `## 0.6.0 (unreleased)` to `## 0.6.0 (YYYY-MM-DD)`. The release job copies the text under the `## 0.6.0` heading into the GitHub Release.
 3. Title: `chore(release): 0.6.0`.
 
-Merging it starts the release. If the npm step fails with E404/E403, the trusted publisher is missing or misconfigured: see the error text in the job log, fix it on npmjs.com, then re-run the workflow from the Actions tab.
+Merging it starts a Release run that stops at the publish guard and shows as **failed**. That is expected: nothing is published or tagged. Until 0.6.0 is on npm, later merges that change `package.json` do the same.
+
+### Publish
+
+1. If the date has changed, update the `## 0.6.0 (YYYY-MM-DD)` heading in `CHANGELOG.md` on `main`.
+2. Actions -> Release -> **Run workflow**, branch `main` (or `gh workflow run release.yml --ref main`). Don't use "Re-run" on a run started by a merge: it keeps the original trigger, so the guard refuses it.
+
+If the npm step fails with E404/E403, the trusted publisher is missing or misconfigured: see the error text in the job log, fix it on npmjs.com, then start the workflow again the same way.
 
 ## 3. After the release: smoke tests
 
@@ -84,7 +94,7 @@ Then check:
 
 ## 4. If something is wrong
 
-- **Bad release:** fix forward with 0.6.1 (same PR flow). Don't `npm unpublish`. If 0.6.0 is harmful, mark it with `npm deprecate upshift-cli@0.6.0 "<reason>; use 0.6.1"`, which needs npm owner rights.
+- **Bad release:** fix forward with 0.6.1 (same PR and publish flow). Don't `npm unpublish`. If 0.6.0 is harmful, mark it with `npm deprecate upshift-cli@0.6.0 "<reason>; use 0.6.1"`, which needs npm owner rights.
 - **Docs-only mistakes:** fix on `main`. The README on npm updates with the next release.
 
 ## Exit-code contract (what scheduled jobs rely on)

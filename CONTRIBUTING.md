@@ -96,8 +96,9 @@ By contributing, you agree that your contributions will be licensed under the Ap
 
 ## Releasing
 
-Releases are automated by `.github/workflows/release.yml` (npm trusted publishing, no token):
+Releases go through `.github/workflows/release.yml` (npm trusted publishing, no token). Merging a version bump does not publish it:
 
 1. Bump `version` in `package.json` (and the two matching lines in `package-lock.json`).
 2. Add a `## <version> (<date>)` section to `CHANGELOG.md`.
-3. Merge to `main`. The workflow lints, tests, builds, publishes to npm with provenance, tags `v<version>`, and creates the GitHub Release from the changelog section. It does nothing if that version is already on npm.
+3. Merge to `main`. The Release run this starts stops at `scripts/publish-guard.mjs` and shows as failed. That is expected.
+4. When the maintainer decides to publish, run the Release workflow by hand on `main` (Actions -> Release -> Run workflow). It lints, tests, builds, publishes to npm with provenance, tags `v<version>`, and creates the GitHub Release from the changelog section. It does nothing if that version is already on npm.
