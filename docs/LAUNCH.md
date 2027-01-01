@@ -4,6 +4,8 @@ This is the release runbook for `upshift-cli` 0.6.0. What ships is in the [CHANG
 
 **Merging does not publish.** Publishing is a separate, manual run of [`release.yml`](../.github/workflows/release.yml) on `main`. It publishes to npm with trusted publishing (OIDC), tags the commit and creates a GitHub Release from the matching CHANGELOG section. [`scripts/publish-guard.mjs`](../scripts/publish-guard.mjs) makes `npm publish` fail anywhere else, including on your machine.
 
+Current status and results: [RELEASE_CANDIDATE.md](../RELEASE_CANDIDATE.md).
+
 ## 1. Before the release PR
 
 - [ ] `main` is green: CI's lint + unit tests (Node 22 and 24) and the installed-CLI check on Node 20.17.
