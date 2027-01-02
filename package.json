@@ -47,8 +47,9 @@
     "format:check": "prettier --check \"src/**/*.ts\"",
     "audit:tarball": "node scripts/audit-tarball.mjs",
     "audit:source": "node scripts/audit-source.mjs",
+    "smoke:tarball": "node scripts/smoke-tarball.mjs",
     "prepack": "npm run audit:tarball",
-    "prepublishOnly": "node scripts/publish-guard.mjs && npm run audit:source && npm run build"
+    "prepublishOnly": "node scripts/publish-guard.mjs && npm run audit:source && npm run build && npm run smoke:tarball"
   },
   "lint-staged": {
     "src/**/*.ts": [

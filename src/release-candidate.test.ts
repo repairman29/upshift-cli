@@ -16,9 +16,9 @@ const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
   scripts: Record<string, string>;
 };
 
-function node(args: string[], env: Record<string, string> = {}) {
+function node(args: string[], env: Record<string, string> = {}, cwd = ROOT) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GITHUB_")));
-  const r = spawnSync(process.execPath, args, { cwd: ROOT, encoding: "utf8", env: { ...base, ...env } });
+  const r = spawnSync(process.execPath, args, { cwd, encoding: "utf8", env: { ...base, ...env } });
   return { code: r.status, out: r.stdout + r.stderr };
 }
 
@@ -37,8 +37,36 @@ describe("publish guard", () => {
     expect(guard({ ...actions, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/dev" }).code).toBe(1);
   });
 
-  it("allows a manual run on main", () => {
-    expect(guard({ ...actions, GITHUB_EVENT_NAME: "workflow_dispatch" }).code).toBe(0);
+  describe("on a manual run on main", () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "upshift-guard-test-"));
+      writeFileSync(join(dir, "package.json"), '{"version":"1.2.0"}');
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+    const release = (changelog: string) => {
+      writeFileSync(join(dir, "CHANGELOG.md"), changelog);
+      const env = { ...actions, GITHUB_EVENT_NAME: "workflow_dispatch" };
+      return node([join(ROOT, "scripts/publish-guard.mjs")], env, dir);
+    };
+    const dated = "## 1.2.0 (2027-01-02)\n\n- New\n\n## 1.1.0 (2026-01-01)\n\n- Old\n";
+
+    it("continues when the version has dated notes", () => {
+      expect(release(`# Changelog\n\n${dated}`).code).toBe(0);
+      expect(release(`# Changelog\n\n## Unreleased\n\n${dated}`).code).toBe(0);
+    });
+
+    it("refuses to ship changes that are still listed as unreleased", () => {
+      const r = release(`# Changelog\n\n## Unreleased\n\n### Fixed\n\n- Not in the notes\n\n${dated}`);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("Move them into the 1.2.0 section");
+    });
+
+    it("refuses a version with no notes or no date", () => {
+      expect(release("# Changelog\n\n## 1.1.0 (2026-01-01)\n\n- Old\n").code).toBe(1);
+      expect(release("# Changelog\n\n## 1.2.0\n\n- New\n").code).toBe(1);
+      expect(release("# Changelog\n\n## 1.2.0 (2027-01-02)\n\n## 1.1.0 (2026-01-01)\n\n- Old\n").code).toBe(1);
+    });
   });
 
   it("is wired so `npm publish` cannot skip it", () => {
@@ -85,6 +113,15 @@ describe("tarball audit", () => {
     ["github-token", ["gh", "p_", "a1".repeat(18)]],
     ["ai-api-key", ["sk", "-proj-", "a1".repeat(20)]],
     ["aws-access-key", ["AK", "IA", "A1".repeat(8)]],
+    ["google-oauth-secret", ["GOC", "SPX-", "a1".repeat(14)]],
+    ["gitlab-token", ["glp", "at-", "a1".repeat(10)]],
+    ["model-host-token", ["h", "f_", "a1".repeat(17)]],
+    ["model-host-token", ["gs", "k_", "a1".repeat(26)]],
+    ["model-host-token", ["xa", "i-", "a1".repeat(40)]],
+    ["supabase-key", ["sb", "p_", "a1".repeat(20)]],
+    ["discord-webhook", ["discord.com/api/web", "hooks/", "1".repeat(18), "/", "a1".repeat(34)]],
+    ["npmrc-auth", ["//npm.example.com/:_auth", "Token=", "a1b2".repeat(9)]],
+    ["url-password", ["https://deploy", ":", "a1b2c3d4e5", "@example.com/x"]],
     ["private-key", ["-----BEGIN ", "PRIVATE KEY", "-----"]],
     ["private-ip", ["192", ".168.", "7.7"]],
     ["private-ip", ["100", ".100.", "7.7"]],
@@ -97,6 +134,11 @@ describe("tarball audit", () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain(`dist/cli.js:2: ${rule}`);
     expect(r.out).not.toContain(value);
+  });
+
+  it("allows a token read from the environment and a placeholder password", () => {
+    put("README.md", "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\nhttps://user:<password>@example.com\n");
+    expect(audit().code).toBe(0);
   });
 
   it("rejects unexpected files, symlinks and missing build output", () => {
@@ -119,6 +161,31 @@ describe("tarball audit", () => {
   it("runs on every `npm pack` and `npm publish`", () => {
     expect(pkg.scripts.prepack).toBe("npm run audit:tarball");
     expect(pkg.scripts["audit:tarball"]).toBe("node scripts/audit-tarball.mjs");
+  });
+});
+
+describe("tarball smoke test", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "upshift-smoke-test-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  // The passing case needs the npm registry, so it runs before each publish instead.
+  it("stops at a tarball that fails the audit, before installing it", () => {
+    mkdirSync(join(dir, "package"));
+    writeFileSync(join(dir, "package/package.json"), '{"name":"upshift-cli","version":"9.9.9"}');
+    writeFileSync(join(dir, "package/.env"), "A=1\n");
+    expect(spawnSync("tar", ["-czf", "bad.tgz", "package"], { cwd: dir }).status).toBe(0);
+    const r = node(["scripts/smoke-tarball.mjs", join(dir, "bad.tgz")]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(".env: unexpected-file");
+    expect(r.out).not.toContain("installs in a clean project");
+  });
+
+  it("publishing runs it on the fresh build", () => {
+    expect(pkg.scripts["smoke:tarball"]).toBe("node scripts/smoke-tarball.mjs");
+    expect(pkg.scripts.prepublishOnly).toMatch(/npm run build && npm run smoke:tarball$/);
   });
 });
 

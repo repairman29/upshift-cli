@@ -2,19 +2,9 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
-## Unreleased
-
-### Fixed
-
-- **`upgrade --isolate` reverts peer conflicts that pnpm accepts.** pnpm 8 and later print "unmet peer", exit `0` and lock the mismatch, so the upgrade was kept. Upshift now reads peer ranges from `pnpm-lock.yaml` and reverts the package with stage `peer`. Mismatches allowed by `peerDependencyRules` (`allowedVersions`, `allowAny`) are kept. **A pnpm run that exited `0` before can now exit `1`.**
-- **The same for npm workspaces.** Inside a workspace package npm doesn't refuse such an upgrade either: it installs a second copy, so the app and its dependency load different versions of the peer.
-- **Batch `upgrade` at a workspace root only touches the root's own dependencies.** `npm outdated` and Yarn 1's `yarn outdated` list every workspace package's dependencies, and Upshift added them to the root `package.json` (with Yarn 1, also to other workspace packages). A root dependency that a workspace package shares was skipped with npm.
-- **`upgrade` works at pnpm and Yarn 1 workspace roots**, where `add` is refused without `--workspace-root` / `--ignore-workspace-root-check`.
-- Failed pnpm installs show pnpm's own error (`ERR_PNPM_...`) instead of only the exit code.
-
 ## 0.7.0 (2027-01-02)
 
-Checks that could not finish now say so instead of reporting a clean result. **Two things can turn a passing CI job red:** `radar` and the GitHub Action fail when the vulnerability audit does not finish, and `license --deny GPL-3.0` also catches `GPL-3.0-only` and `GPL-3.0-or-later`.
+Checks that could not finish now say so instead of reporting a clean result. **Three things can turn a passing CI job red:** `radar` and the GitHub Action fail when the vulnerability audit does not finish, `license --deny GPL-3.0` also catches `GPL-3.0-only` and `GPL-3.0-or-later`, and `upgrade --isolate` reverts peer conflicts in pnpm projects and npm workspaces that it used to keep.
 
 ### Fixed
 
@@ -31,6 +21,11 @@ Checks that could not finish now say so instead of reporting a clean result. **T
 - **SBOM package URLs for scoped packages are valid.** `@scope/name` is now `pkg:npm/%40scope/name@1.0.0` in CycloneDX and SPDX. CycloneDX previously dropped the `@`, so scanners could not match the package. SPDX download URLs for scoped packages and the recorded `upshift-cli` version are fixed too.
 - **`license --deny GPL-3.0` also catches `GPL-3.0-only` and `GPL-3.0-or-later`**, as do `--allow` and `--copyleft`. `AND` / `OR` expressions are evaluated: `(MIT OR CC0-1.0)` passes `--allow MIT`, and `(MIT AND GPL-3.0-only)` fails `--deny GPL-3.0`. **A CI job that passed before can now fail.** Packages with no known license print a warning instead of "No license violations found"; the exit code is unchanged.
 - **`changelog --from/--to` returns only the releases in that range**, skips other packages' tags in monorepos, and pages back up to 300 releases. `--from` falls back to the lockfile version. Repositories with a dot in the name (`vercel/next.js`) are found, here and in `explain` and `fix`. `--json` always prints one JSON document, including on failure, and honours `--limit`.
+- **`upgrade --isolate` reverts peer conflicts that pnpm accepts.** pnpm 8 and later print "unmet peer", exit `0` and lock the mismatch, so the upgrade was kept. Upshift now reads peer ranges from `pnpm-lock.yaml` and reverts the package with stage `peer`. Mismatches allowed by `peerDependencyRules` (`allowedVersions`, `allowAny`) are kept. **A pnpm run that exited `0` before can now exit `1`.**
+- **The same for npm workspaces.** Inside a workspace package npm doesn't refuse such an upgrade either: it installs a second copy, so the app and its dependency load different versions of the peer.
+- **Batch `upgrade` at a workspace root only touches the root's own dependencies.** `npm outdated` and Yarn 1's `yarn outdated` list every workspace package's dependencies, and Upshift added them to the root `package.json` (with Yarn 1, also to other workspace packages). A root dependency that a workspace package shares was skipped with npm.
+- **`upgrade` works at pnpm and Yarn 1 workspace roots**, where `add` is refused without `--workspace-root` / `--ignore-workspace-root-check`.
+- Failed pnpm installs show pnpm's own error (`ERR_PNPM_...`) instead of only the exit code.
 
 ### Changed
 

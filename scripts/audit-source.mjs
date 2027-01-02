@@ -30,6 +30,8 @@ const KNOWN_FAKE = new Set([
   "0812af75764ab1d4", // Slack webhook in a notification test
   "e6f77e07eb9c188f", // Slack webhook in a redaction test
   "c6526fe85d687f44", // Slack webhook in a comment in redact.ts
+  "cfc4b56c728a3be8", // password in a URL in a redaction test
+  "6c8675439f510154", // password in a URL in a redaction test
   "cedc99b70833c84c", // generic home directory in a path test
 ]);
 
