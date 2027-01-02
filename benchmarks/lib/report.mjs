@@ -172,7 +172,7 @@ export function renderResults({ meta, discovery, upgrade }) {
   // ---------- discovery ----------
   p("## Scan: what is behind?");
   p(
-    "upshift also runs a vulnerability audit in this command, which the other two do not do. That is part of its time, and it is the command people run, so it is not subtracted. The two npm rows show the commands that upshift runs underneath."
+    "upshift also runs a vulnerability audit in this command, which the other two do not do. That is part of its time, and it is the command people run, so it is not subtracted. The two npm rows show the commands that upshift runs underneath. In a fresh clone it runs `npm outdated` a second time, for the devDependencies that the first run leaves out."
   );
   for (const e of discovery) {
     const total = behind(e);
