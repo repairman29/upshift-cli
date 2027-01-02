@@ -2,6 +2,15 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **`sbom` and `license` report what the lockfile resolves.** On a cold clone, both used the floor of the declared range (`^5.3.0` gave `5.3.0` when the lockfile had `5.6.2`), and `license` reported every package as `UNKNOWN`. They now read hoisted workspace `node_modules`, then the lockfile. Licenses come from `package-lock.json`; pnpm, Yarn and Bun lockfiles don't record them.
+- **SBOM package URLs for scoped packages are valid.** `@scope/name` is now `pkg:npm/%40scope/name@1.0.0` in CycloneDX and SPDX. CycloneDX previously dropped the `@`, so scanners could not match the package. SPDX download URLs for scoped packages and the recorded `upshift-cli` version are fixed too.
+- **`license --deny GPL-3.0` also catches `GPL-3.0-only` and `GPL-3.0-or-later`**, as do `--allow` and `--copyleft`. `AND` / `OR` expressions are evaluated: `(MIT OR CC0-1.0)` passes `--allow MIT`, and `(MIT AND GPL-3.0-only)` fails `--deny GPL-3.0`. **A CI job that passed before can now fail.** Packages with no known license print a warning instead of "No license violations found"; the exit code is unchanged.
+- **`changelog --from/--to` returns only the releases in that range**, skips other packages' tags in monorepos, and pages back up to 300 releases. `--from` falls back to the lockfile version. Repositories with a dot in the name (`vercel/next.js`) are found, here and in `explain` and `fix`. `--json` always prints one JSON document, including on failure, and honours `--limit`.
+
 ## 0.6.1 (2027-01-01)
 
 ### Fixed

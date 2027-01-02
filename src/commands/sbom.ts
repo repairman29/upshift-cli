@@ -5,6 +5,8 @@ import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
 import { writeJsonError } from "../lib/json-output.js";
+import { createPackageResolver } from "../lib/resolved-package.js";
+import { getCliVersion } from "../lib/version.js";
 
 export function sbomCommand(): Command {
   return new Command("sbom")
@@ -112,36 +114,27 @@ type SbomPackageMeta = {
   description?: string;
 };
 
+/** Canonical npm package URL: a scope is the purl namespace with its "@" percent-encoded. */
+export function npmPurl(name: string, version: string): string {
+  return `pkg:npm/${name.replace(/^@/, "%40")}@${encodeURIComponent(version)}`;
+}
+
 export function buildCycloneDxSbom(pkg: SbomPackageMeta, deps: Record<string, string>, cwd: string): string {
   const serialNumber = `urn:uuid:${crypto.randomUUID()}`;
   const now = new Date().toISOString();
 
+  const resolvePackage = createPackageResolver(cwd);
   const components = Object.entries(deps).map(([name, versionRange]) => {
-    // Strip range specifiers to get a clean version for the SBOM
-    const version = versionRange
-      .replace(/^[\^~>=<]/, "")
-      .replace(/\s.*$/, "")
-      .trim();
-
-    // Try to read actual installed version from node_modules
-    let installedVersion = version;
-    let installedPkg: { version?: string; repository?: unknown; bugs?: unknown } | null = null;
-    try {
-      installedPkg = JSON.parse(fs.readFileSync(path.join(cwd, "node_modules", name, "package.json"), "utf8"));
-      installedVersion = installedPkg?.version ?? version;
-    } catch {
-      // Not installed - use declared version
-    }
-
-    const purl = `pkg:npm/${name.startsWith("@") ? name.slice(1) : name}@${installedVersion}`;
+    const { version, manifest } = resolvePackage(name, versionRange);
+    const purl = npmPurl(name, version);
 
     return {
       type: "library",
       "bom-ref": purl,
       name,
-      version: installedVersion,
+      version,
       purl,
-      externalReferences: buildExternalReferences(name, installedPkg),
+      externalReferences: buildExternalReferences(name, manifest),
     };
   });
 
@@ -152,13 +145,13 @@ export function buildCycloneDxSbom(pkg: SbomPackageMeta, deps: Record<string, st
     version: 1,
     metadata: {
       timestamp: now,
-      tools: [{ vendor: "Upshift", name: "upshift-cli", version: "latest" }],
+      tools: [{ vendor: "Upshift", name: "upshift-cli", version: getCliVersion() }],
       component: {
         type: "application",
         name: pkg.name ?? path.basename(cwd),
         version: pkg.version ?? "0.0.0",
         description: pkg.description ?? undefined,
-        purl: pkg.name ? `pkg:npm/${pkg.name}@${pkg.version ?? "0.0.0"}` : undefined,
+        purl: pkg.name ? npmPurl(pkg.name, pkg.version ?? "0.0.0") : undefined,
       },
     },
     components,
@@ -172,26 +165,18 @@ function buildSpdxSbom(pkg: SbomPackageMeta, deps: Record<string, string>, cwd: 
   const projectName = pkg.name ?? path.basename(cwd);
   const projectVersion = pkg.version ?? "0.0.0";
 
+  const resolvePackage = createPackageResolver(cwd);
   const packages = Object.entries(deps).map(([name, versionRange]) => {
-    const version = versionRange
-      .replace(/^[\^~>=<]/, "")
-      .replace(/\s.*$/, "")
-      .trim();
-    let installedVersion = version;
-    try {
-      const installedPkg = JSON.parse(fs.readFileSync(path.join(cwd, "node_modules", name, "package.json"), "utf8"));
-      installedVersion = installedPkg.version ?? version;
-    } catch {
-      // Not installed
-    }
+    const { version } = resolvePackage(name, versionRange);
+    const tarball = `${name.replace(/^@[^/]+\//, "")}-${version}.tgz`;
 
     return [
       `PackageName: ${name}`,
       `SPDXID: SPDXRef-Package-${name.replace(/[^a-zA-Z0-9-]/g, "-")}`,
-      `PackageVersion: ${installedVersion}`,
-      `PackageDownloadLocation: https://registry.npmjs.org/${name}/-/${name}-${installedVersion}.tgz`,
+      `PackageVersion: ${version}`,
+      `PackageDownloadLocation: https://registry.npmjs.org/${name}/-/${tarball}`,
       `FilesAnalyzed: false`,
-      `ExternalRef: PACKAGE-MANAGER purl pkg:npm/${name}@${installedVersion}`,
+      `ExternalRef: PACKAGE-MANAGER purl ${npmPurl(name, version)}`,
       `PackageLicenseConcluded: NOASSERTION`,
       `PackageLicenseDeclared: NOASSERTION`,
       `PackageCopyrightText: NOASSERTION`,
