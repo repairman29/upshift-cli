@@ -31,6 +31,8 @@ import { parseArgs } from "node:util";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const RUN_TIMEOUT_MS = 180_000;
+/** Well above vitest's 5 s default, so that a busy machine does not make merged code look broken. */
+const TEST_TIMEOUT_MS = 60_000;
 
 const isTest = (f) => /^src\/.*\.test\.ts$/.test(f);
 /** Code whose absence a test should notice. Docs, manifests, CI config and test support are not. */
@@ -109,7 +111,15 @@ function linkModules(modules, dir) {
 
 function runTests(dir, files, modules) {
   const out = path.join(dir, ".pr-replay.json");
-  const args = [path.join(modules, "vitest", "vitest.mjs"), "run", ...files, "--reporter=json", `--outputFile=${out}`];
+  const args = [
+    path.join(modules, "vitest", "vitest.mjs"),
+    "run",
+    ...files,
+    "--reporter=json",
+    `--outputFile=${out}`,
+    `--testTimeout=${TEST_TIMEOUT_MS}`,
+    `--hookTimeout=${TEST_TIMEOUT_MS}`,
+  ];
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, { cwd: dir, stdio: "ignore", timeout: RUN_TIMEOUT_MS });
     child.on("error", reject);

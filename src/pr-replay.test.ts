@@ -69,6 +69,14 @@ describe("replaying a git history", () => {
     commit("new module", { "src/c.ts": "export const c = 4;\n", "src/c.test.ts": testFile("c", "c is 4", "c", 4) });
     commit("untested", { "src/a.ts": "export const a = 2;\n" });
     commit("red on merge", { "src/a.ts": "export const a = 5;\n", "src/a.test.ts": testFile("a", "a is 6", "a", 6) });
+    commit("slow machine", {
+      "vitest.config.js": "export default { test: { testTimeout: 50 } };\n",
+      "src/s.ts": "export const s = 7;\n",
+      "src/s.test.ts":
+        `import { expect, it } from "vitest";\n` +
+        `it("s is 7", async () => {\n  await new Promise((done) => setTimeout(done, 300));\n` +
+        `  expect((await import("./s.js")).s).toBe(7);\n});\n`,
+    });
     commit("docs", { "README.md": "# hi\n" });
     commit("nothing", {});
   });
@@ -90,13 +98,14 @@ describe("replaying a git history", () => {
         "new module": "load-only",
         untested: "no-tests",
         "red on merge": "broken",
+        "slow machine": "proven",
         docs: "no-code",
         nothing: "empty",
       });
       expect(out.results.find((r) => r.subject === "real fix")?.red).toEqual(["a.test.ts > a is 2"]);
       expect(out.results.find((r) => r.subject === "red on merge")?.note).toContain("a.test.ts > a is 6");
-      expect([out.proven, out.scored, out.pass, code]).toEqual([1, 5, false, 1]);
-      expect(out.problems).toEqual(["1/5 proven, under 75%", "1 empty commit(s)"]);
+      expect([out.proven, out.scored, out.pass, code]).toEqual([2, 6, false, 1]);
+      expect(out.problems).toEqual(["2/6 proven, under 75%", "1 empty commit(s)"]);
       expect(git("status", "--porcelain").toString()).toBe("");
       expect(readdirSync(scratch).filter((f) => f.startsWith("upshift-pr-replay-"))).toEqual([]);
     },
