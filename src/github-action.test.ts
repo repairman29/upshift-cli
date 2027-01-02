@@ -167,7 +167,14 @@ describe.skipIf(process.platform === "win32" || spawnSync("jq", ["--version"]).s
     it("warns, but does not start failing, for reports without auditStatus", () => {
       expect(gate({ vulnerabilities: CLEAN })).toMatchObject({ status: 0, outputs: { "audit-status": "ok" } });
       // An older CLI on a Yarn 2+ or Bun project, and a Python/Ruby/Go/Rust project, which has no such key.
-      for (const report of [{ vulnerabilities: null }, { ecosystem: "python (pip/poetry/pypi)" }]) {
+      const rust = { ecosystem: "rust (cargo)" };
+      for (const report of [
+        { vulnerabilities: null },
+        { ecosystem: "python (pip/poetry/pypi)" },
+        rust,
+        { ...rust, auditStatus: "ok", cargoAudit: { vulnerabilities: [], warnings: [] } },
+        { ...rust, auditStatus: "unknown", auditError: { code: "AUDIT_FAILED", message: "m" }, cargoAudit: null },
+      ]) {
         const r = gate(report);
         expect(r.status).toBe(0);
         expect(r.log).toContain("::warning::");

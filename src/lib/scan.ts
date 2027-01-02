@@ -15,7 +15,9 @@ import {
   auditStatusJson,
   auditUnknownReason,
   tryAuditDependencies,
+  tryCargoAudit,
   type AuditFailure,
+  type CargoAuditReport,
   type VulnerabilitySummary,
 } from "./vulnerability-audit.js";
 import {
@@ -24,7 +26,6 @@ import {
   getRubyOutdated,
   getGoOutdated,
   getCargoOutdated,
-  getCargoAudit,
   detectPythonDiamondConflicts,
 } from "./ecosystem.js";
 
@@ -107,7 +108,7 @@ export async function runScan(options: ScanOptions): Promise<void> {
       let outdated: OutdatedEntry[];
       let label: string;
       let licenses: Record<string, string> | undefined;
-      let cargoAudit: Awaited<ReturnType<typeof getCargoAudit>> | undefined;
+      let cargo: Awaited<ReturnType<typeof tryCargoAudit>> | undefined;
       let diamonds: Awaited<ReturnType<typeof detectPythonDiamondConflicts>> | undefined;
 
       if (ecosystem === "python") {
@@ -120,7 +121,7 @@ export async function runScan(options: ScanOptions): Promise<void> {
         outdated = await getRubyOutdated(options.cwd);
         label = "ruby (bundler)";
       } else if (ecosystem === "rust") {
-        [outdated, cargoAudit] = await Promise.all([getCargoOutdated(options.cwd), getCargoAudit(options.cwd)]);
+        [outdated, cargo] = await Promise.all([getCargoOutdated(options.cwd), tryCargoAudit(options.cwd)]);
         label = "rust (cargo)";
       } else {
         outdated = await getGoOutdated(options.cwd);
@@ -129,7 +130,9 @@ export async function runScan(options: ScanOptions): Promise<void> {
       const filtered = partitionExcluded(outdated, excludePatterns);
       outdated = filtered.kept;
       const excluded = filtered.excluded;
-      spinner.succeed("Scan complete");
+      // `cargoAudit` is null when the audit did not finish: an empty list would read as "none found".
+      const auditJson = cargo ? { cargoAudit: cargo.cargoAudit, ...auditStatusJson(cargo) } : {};
+      spinner.succeed(cargo?.auditError ? "Scan complete, but without vulnerability results" : "Scan complete");
       const reportPayload = options.report
         ? {
             status: "ok",
@@ -137,7 +140,7 @@ export async function runScan(options: ScanOptions): Promise<void> {
             outdated,
             licenses: licenses ?? undefined,
             diamondConflicts: diamonds?.length ? diamonds : undefined,
-            cargoAudit: cargoAudit ?? undefined,
+            ...auditJson,
             excluded: excluded.length ? excluded : undefined,
             cwd: options.cwd,
             timestamp: new Date().toISOString(),
@@ -154,15 +157,18 @@ export async function runScan(options: ScanOptions): Promise<void> {
         const out: Record<string, unknown> = { status: "ok", ecosystem: label, outdated };
         if (licenses) out.licenses = licenses;
         if (diamonds?.length) out.diamondConflicts = diamonds;
-        if (cargoAudit) out.cargoAudit = cargoAudit;
+        Object.assign(out, auditJson);
+        if (cargo?.auditError) {
+          console.error(`Warning: vulnerabilities are unknown: ${auditUnknownReason(cargo.auditError)}`);
+        }
         if (excluded.length) out.excluded = excluded;
         process.stdout.write(JSON.stringify(out, null, 2) + "\n");
         return;
       }
-      renderHumanOutput(label, outdated, null, licenses);
+      renderHumanOutput(label, outdated, null, licenses, cargo?.auditError, cargo?.cargoAudit);
       renderExcluded(excluded);
       if (diamonds?.length) renderDiamondConflicts(diamonds);
-      if (cargoAudit?.vulnerabilities.length) renderCargoAudit(cargoAudit);
+      if (cargo?.cargoAudit) renderCargoAudit(cargo.cargoAudit);
       return;
     }
 
@@ -547,7 +553,8 @@ function renderHumanOutput(
   outdated: OutdatedEntry[],
   vulnerabilities: VulnerabilitySummary | null,
   licenses?: Record<string, string>,
-  auditError?: AuditFailure
+  auditError?: AuditFailure,
+  cargoAudit?: CargoAuditReport | null
 ): void {
   process.stdout.write(chalk.bold(`Package manager: ${packageManager}\n`));
   process.stdout.write("\n");
@@ -571,6 +578,11 @@ function renderHumanOutput(
   if (auditError) {
     process.stdout.write(chalk.yellow(`Vulnerabilities: unknown (${auditUnknownReason(auditError)})\n`));
     process.stdout.write(chalk.yellow("This is not a clean result: no vulnerability check was completed.\n"));
+    return;
+  }
+  if (cargoAudit) {
+    const n = cargoAudit.vulnerabilities.length;
+    process.stdout.write((n ? chalk.red : chalk.green)(`Vulnerabilities: ${n || "none"} (cargo audit)\n`));
     return;
   }
   if (!vulnerabilities) {
@@ -614,17 +626,7 @@ function renderDiamondConflicts(
 }
 
 /** Render Rust/Cargo security advisories. */
-function renderCargoAudit(audit: {
-  vulnerabilities: Array<{
-    id: string;
-    package: string;
-    version: string;
-    title: string;
-    severity?: string;
-    url?: string;
-  }>;
-  warnings: Array<{ id: string; package: string; kind: string; title: string }>;
-}): void {
+function renderCargoAudit(audit: CargoAuditReport): void {
   if (audit.vulnerabilities.length === 0 && audit.warnings.length === 0) return;
   process.stdout.write(chalk.bold.red("\n🦀 Cargo Audit (RustSec):\n"));
   for (const v of audit.vulnerabilities) {
