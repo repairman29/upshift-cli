@@ -1,6 +1,6 @@
 {
   "name": "upshift-cli",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Test-gated dependency upgrades with byte-exact rollback and optional BYOK/local AI.",
   "type": "module",
   "bin": {

@@ -2,7 +2,7 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
-## Unreleased
+## 0.6.1 (2027-01-01)
 
 ### Fixed
 
