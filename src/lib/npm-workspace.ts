@@ -31,7 +31,7 @@ export type NpmWorkspaceContext = {
   invalidWorkspaces: Array<{ path: string; reason: string }>;
 };
 
-function packageName(dir: string): string {
+export function packageName(dir: string): string {
   try {
     const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8").replace(/^﻿/, "")) as {
       name?: unknown;

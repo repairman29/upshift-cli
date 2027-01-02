@@ -4,6 +4,7 @@ import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
 import { findLockfileRoot, findWorkspaceRoot } from "./monorepo.js";
 import { type CurrentSource } from "./locked-versions.js";
+import { isYarnBerry } from "./yarn-berry.js";
 
 export type PackageManager = "npm" | "yarn" | "pnpm" | "bun";
 
@@ -102,11 +103,17 @@ export type OutdatedPackage = {
  * Uses the same strict reader as `upshift scan`: a package-manager failure (auth error, broken
  * package.json, Yarn 2+ usage error) throws OUTDATED_FAILED. This used to have its own lenient copy
  * that read "no output" as "everything is up to date", so a scheduled `upgrade --all-minor` exited 0.
+ *
+ * `ownOnly` leaves out what only other workspace packages depend on (see getOutdatedDependencies).
  */
-export async function getOutdatedPackages(cwd: string, pm?: PackageManager): Promise<OutdatedPackage[]> {
+export async function getOutdatedPackages(
+  cwd: string,
+  pm?: PackageManager,
+  opts?: { ownOnly?: boolean }
+): Promise<OutdatedPackage[]> {
   // Imported lazily: scan.ts imports this module.
   const { getOutdatedDependencies } = await import("./scan.js");
-  return getOutdatedDependencies(pm ?? detectPackageManager(cwd), cwd);
+  return getOutdatedDependencies(pm ?? detectPackageManager(cwd), cwd, opts);
 }
 
 /** Run `bun outdated` (which has no --json flag) and parse its table; throws if Bun reports an error. */
@@ -234,6 +241,23 @@ export function getAddArgs(
   return args;
 }
 
+/**
+ * pnpm and Yarn 1 refuse `add` at a workspace root unless told that the root is really meant. In a
+ * workspace package the flag must not be there: pnpm would change the root instead.
+ */
+export function workspaceRootFlags(cwd: string, pm: PackageManager): string[] {
+  if (pm === "pnpm") return existsSync(path.join(cwd, "pnpm-workspace.yaml")) ? ["--workspace-root"] : [];
+  if (pm !== "yarn" || isYarnBerry(cwd)) return [];
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8").replace(/^\uFEFF/, "")) as {
+      workspaces?: unknown;
+    };
+    return pkg.workspaces ? ["--ignore-workspace-root-check"] : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function installPackage(
   cwd: string,
   packageName: string,
@@ -244,7 +268,10 @@ export async function installPackage(
   const packageManager = pm ?? detectPackageManager(cwd);
   await runCommand(
     packageManager,
-    getAddArgs(packageManager, packageName, version, getDeclaredDependency(cwd, packageName), opts),
+    [
+      ...getAddArgs(packageManager, packageName, version, getDeclaredDependency(cwd, packageName), opts),
+      ...workspaceRootFlags(cwd, packageManager),
+    ],
     cwd
   );
 }
@@ -297,7 +324,7 @@ export async function installPackagesTogether(
     writeFileSync(file, JSON.stringify(manifest, null, indent) + (text.endsWith("\n") ? "\n" : ""));
   }
   const scripts = opts?.ignoreScripts ? ["--ignore-scripts"] : [];
-  await runCommand(pm, [command, ...specs, ...flags, ...scripts], cwd);
+  await runCommand(pm, [command, ...specs, ...flags, ...scripts, ...workspaceRootFlags(cwd, pm)], cwd);
 }
 
 export async function reinstallDependencies(
@@ -438,10 +465,11 @@ export function getAddCommand(
   pm: PackageManager,
   packageName: string,
   version?: string,
-  opts?: { ignoreScripts?: boolean }
+  opts?: { ignoreScripts?: boolean; cwd?: string }
 ): string {
   const spec = version ? `${packageName}@${version}` : packageName;
-  const suffix = opts?.ignoreScripts ? " --ignore-scripts" : "";
+  const flags = opts?.cwd ? workspaceRootFlags(opts.cwd, pm) : [];
+  const suffix = [...(opts?.ignoreScripts ? ["--ignore-scripts"] : []), ...flags].map((flag) => ` ${flag}`).join("");
 
   switch (pm) {
     case "npm":
