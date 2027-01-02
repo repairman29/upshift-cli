@@ -14,6 +14,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { isIP } from "node:net";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import semver from "semver";
@@ -34,7 +35,16 @@ async function upstream(url, init) {
   }
 }
 
-export function startRegistry({ cacheDir, asOf, latest, latencyMs = 0, host = "0.0.0.0" }) {
+/** 0.0.0.0 and ::, however they are written. */
+const isEveryInterface = (ip) => /^(?:::ffff:)?[0:.]+$/i.test(ip);
+
+/**
+ * Listens on loopback unless the caller names another IP address of this machine. There is no login, so it refuses
+ * to listen on every interface. Host names are refused too, because what they resolve to is not known here.
+ */
+export async function startRegistry({ cacheDir, asOf, latest, latencyMs = 0, host = "127.0.0.1" }) {
+  if (!isIP(host) || isEveryInterface(host))
+    throw new Error(`Refusing to listen on "${host}": name one IP address of this machine, such as 127.0.0.1`);
   mkdirSync(cacheDir, { recursive: true });
   const cutoff = Date.parse(asOf);
   const memory = new Map();
@@ -159,9 +169,11 @@ export function startRegistry({ cacheDir, asOf, latest, latencyMs = 0, host = "0
       res.writeHead(502, { "content-type": "application/json" }).end(JSON.stringify({ error: error.message }));
     });
   });
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
     server.listen(0, host, () =>
       resolve({
+        host: server.address().address,
         port: server.address().port,
         /** `dist-tags.latest` of `name` as served. */
         latestOf: async (name) => {
