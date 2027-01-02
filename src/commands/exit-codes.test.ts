@@ -19,6 +19,7 @@ import { debtCommand } from "./debt.js";
 import { planCommand } from "./plan.js";
 import { runCommand } from "../lib/exec.js";
 import { clearConfigCache } from "../lib/config.js";
+import { stubRegistry } from "../lib/registry-fixtures.js";
 import { batchExitCode, type BatchReport } from "../lib/batch-upgrade.js";
 
 vi.mock("../lib/exec.js", () => ({ runCommand: vi.fn() }));
@@ -103,6 +104,7 @@ function project(b: Behaviour = {}, config?: unknown, withTests = false) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  stubRegistry({ eslint: "9.39.0", next: "16.5.1", "web-push": "3.6.7" });
   clearConfigCache();
   dir = mkdtempSync(path.join(os.tmpdir(), "upshift-exit-"));
   vi.spyOn(process.stdout, "write").mockImplementation((c: string | Uint8Array) => {

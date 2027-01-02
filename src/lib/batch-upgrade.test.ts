@@ -12,6 +12,7 @@ import {
 } from "./batch-upgrade.js";
 import { runCommand } from "./exec.js";
 import { clearConfigCache } from "./config.js";
+import { stubRegistry } from "./registry-fixtures.js";
 
 vi.mock("./exec.js", () => ({ runCommand: vi.fn() }));
 vi.mock("ora", () => {
@@ -150,6 +151,7 @@ describe("runBatchUpgrade (npm, fake package manager)", () => {
 
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), "upshift-batch-"));
+    stubRegistry({ good: "1.4.0", bad: "2.3.0", tool: "3.0.1", missing: "1.0.1" });
     writeFileSync(path.join(dir, "package.json"), JSON.stringify(initialPkg, null, 2));
     writeFileSync(path.join(dir, "package-lock.json"), '{"lockfileVersion":3}');
     breaking.clear();

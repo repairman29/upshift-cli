@@ -100,9 +100,13 @@ export function registrySpec(name: string, spec: string): { pkg: string; range: 
   return { pkg, range };
 }
 
-type Packument = { "dist-tags"?: { latest?: unknown }; versions?: Record<string, unknown> };
+export type Packument = {
+  "dist-tags"?: { latest?: unknown };
+  versions?: Record<string, { peerDependencies?: unknown } | undefined>;
+};
 
-async function fetchPackument(registry: string, pkg: string): Promise<Packument> {
+/** A package's metadata in npm's short form: versions, dist-tags and each version's dependency fields. */
+export async function fetchPackument(registry: string, pkg: string): Promise<Packument> {
   // Scoped names keep the "@" and encode the "/": @scope%2fname
   const url = `${registry}/${pkg.startsWith("@") ? "@" + encodeURIComponent(pkg.slice(1)) : encodeURIComponent(pkg)}`;
   const res = await fetchWithRetry(url, { headers: { Accept: "application/vnd.npm.install-v1+json" } });
@@ -120,13 +124,8 @@ export async function getYarnBerryOutdated(cwd: string): Promise<BerryOutdatedEn
   return getRegistryOutdated(cwd, { label: "yarn (Berry)", registry: berryRegistry(cwd) });
 }
 
-/**
- * The registry from npm's own config: `npm_config_registry` in the environment, else a `registry=`
- * line in `.npmrc` at the package, its workspace root, or the home directory; else the npm registry.
- */
-export function npmRegistry(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
-  const fromEnv = env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY;
-  if (fromEnv && /^https?:\/\//i.test(fromEnv.trim())) return fromEnv.trim().replace(/\/+$/, "");
+/** The `.npmrc` files that apply to `cwd`, nearest first: the package, its lockfile or workspace root, the home directory. */
+export function readNpmrcFiles(cwd: string, env: NodeJS.ProcessEnv = process.env): string[] {
   const dirs = [cwd, findLockfileRoot(cwd).dir];
   try {
     const root = findWorkspaceRoot(cwd)?.root;
@@ -136,9 +135,18 @@ export function npmRegistry(cwd: string, env: NodeJS.ProcessEnv = process.env): 
   }
   const home = env.HOME ?? env.USERPROFILE;
   if (home) dirs.push(home);
-  for (const d of dirs) {
-    const text = readText(path.join(d, ".npmrc"));
-    const m = text ? /^\s*registry\s*=\s*["']?(https?:\/\/[^"'\s#;]+)/im.exec(text) : null;
+  return [...new Set(dirs)].map((d) => readText(path.join(d, ".npmrc"))).filter((t): t is string => t !== null);
+}
+
+/**
+ * The registry from npm's own config: `npm_config_registry` in the environment, else a `registry=`
+ * line in `.npmrc` at the package, its workspace root, or the home directory; else the npm registry.
+ */
+export function npmRegistry(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+  const fromEnv = env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY;
+  if (fromEnv && /^https?:\/\//i.test(fromEnv.trim())) return fromEnv.trim().replace(/\/+$/, "");
+  for (const text of readNpmrcFiles(cwd, env)) {
+    const m = /^\s*registry\s*=\s*["']?(https?:\/\/[^"'\s#;]+)/im.exec(text);
     if (m) return m[1].replace(/\/+$/, "");
   }
   return DEFAULT_REGISTRY;
