@@ -58,8 +58,8 @@ const summary = (counts: Record<string, number>, items: Array<{ name: string; se
 });
 
 describe("badgeVulnCounts", () => {
-  it("returns zeros for a missing summary", () => {
-    expect(badgeVulnCounts(null)).toEqual({ total: 0, critical: 0 });
+  it("is null for a missing summary: unknown, not zero", () => {
+    expect(badgeVulnCounts(null)).toBeNull();
   });
 
   it("sums severity buckets without double-counting npm's `total` key", () => {
@@ -86,7 +86,14 @@ describe("badgeVulnCounts", () => {
 
 describe("computeBadgeScore", () => {
   it("is 100/A/brightgreen with nothing outdated or vulnerable", () => {
-    expect(computeBadgeScore([], null)).toEqual({ score: 100, grade: "A", color: "brightgreen" });
+    expect(computeBadgeScore([], summary({ total: 0 }))).toEqual({ score: 100, grade: "A", color: "brightgreen" });
+  });
+
+  it("has no score or grade without an audit result (regression: it was 100/A)", () => {
+    expect(computeBadgeScore([], null)).toEqual({ score: null, grade: "unknown", color: "lightgrey" });
+    expect(
+      buildBadge({ label: "deps", style: "flat", score: null, grade: "unknown", color: "lightgrey" }).url
+    ).toContain("/badge/deps-unknown-lightgrey?");
   });
 
   it("deducts for vulnerabilities from a real scan summary (regression: they were ignored)", () => {
@@ -102,6 +109,6 @@ describe("computeBadgeScore", () => {
   });
 
   it("does not count unparseable versions as major bumps", () => {
-    expect(computeBadgeScore([{ current: "git", latest: "linked" }], null).score).toBe(100);
+    expect(computeBadgeScore([{ current: "git", latest: "linked" }], summary({ total: 0 })).score).toBe(100);
   });
 });

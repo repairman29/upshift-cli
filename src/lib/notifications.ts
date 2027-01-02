@@ -1,5 +1,6 @@
 import { redactError } from "./redact.js";
 import { fetchWithTimeout } from "./http.js";
+import { auditUnknownReason, type AuditFailure } from "./vulnerability-audit.js";
 
 export type NotificationChannel = "slack" | "discord" | "webhook";
 
@@ -16,8 +17,9 @@ export type NotificationPayload = {
   level: "info" | "warning" | "error" | "success";
   details?: {
     outdatedCount?: number;
-    vulnerabilityCount?: number;
-    criticalCount?: number;
+    /** null: the audit did not finish, so the count is unknown (not zero). */
+    vulnerabilityCount?: number | null;
+    criticalCount?: number | null;
     packages?: Array<{ name: string; current: string; latest: string }>;
   };
   url?: string;
@@ -110,12 +112,12 @@ async function sendSlackNotification(
   if (payload.details?.vulnerabilityCount !== undefined) {
     fields.push({
       title: "Vulnerabilities",
-      value: String(payload.details.vulnerabilityCount),
+      value: String(payload.details.vulnerabilityCount ?? "unknown"),
       short: true,
     });
   }
 
-  if (payload.details?.criticalCount !== undefined && payload.details.criticalCount > 0) {
+  if (payload.details?.criticalCount) {
     fields.push({
       title: "Critical",
       value: String(payload.details.criticalCount),
@@ -179,12 +181,12 @@ async function sendDiscordNotification(payload: NotificationPayload, webhookUrl:
   if (payload.details?.vulnerabilityCount !== undefined) {
     fields.push({
       name: "Vulnerabilities",
-      value: String(payload.details.vulnerabilityCount),
+      value: String(payload.details.vulnerabilityCount ?? "unknown"),
       inline: true,
     });
   }
 
-  if (payload.details?.criticalCount !== undefined && payload.details.criticalCount > 0) {
+  if (payload.details?.criticalCount) {
     fields.push({
       name: "Critical",
       value: String(payload.details.criticalCount),
@@ -278,15 +280,22 @@ async function sendGenericWebhook(
 
 export function createScanNotification(
   outdatedCount: number,
-  vulnerabilityCount: number,
-  criticalCount: number,
-  packages?: Array<{ name: string; current: string; latest: string }>
+  vulnerabilityCount: number | null,
+  criticalCount: number | null,
+  packages?: Array<{ name: string; current: string; latest: string }>,
+  auditError?: AuditFailure
 ): NotificationPayload {
   let level: NotificationPayload["level"] = "info";
   let title = "Upshift Scan Complete";
   let message = "";
 
-  if (criticalCount > 0) {
+  if (vulnerabilityCount === null || criticalCount === null) {
+    // A package manager Upshift can't audit is a standing limitation, not an alert on every run.
+    const unsupported = auditError?.code === "AUDIT_UNSUPPORTED";
+    level = unsupported ? "info" : "warning";
+    title = unsupported ? "📦 Scan Complete (No Vulnerability Audit)" : "⚠️ Vulnerability Audit Did Not Finish";
+    message = `Vulnerabilities are unknown: ${auditUnknownReason(auditError)}. Found ${outdatedCount} packages that can be updated.`;
+  } else if (criticalCount > 0) {
     level = "error";
     title = "🚨 Critical Vulnerabilities Found";
     message = `Found ${criticalCount} critical vulnerabilities that need immediate attention.`;

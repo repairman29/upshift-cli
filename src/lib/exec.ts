@@ -157,11 +157,19 @@ export function activeChildCount(): number {
   return activeChildren.size;
 }
 
+/** How long a timed-out child gets to react to SIGTERM before SIGKILL. */
+const KILL_GRACE_MS = 2_000;
+
+/**
+ * Run a command and collect its output. Rejects on an exit code outside `allowedExitCodes`, and, with
+ * `timeoutMs`, when the command is still running at that point (`code: "ETIMEDOUT"`; the child is stopped).
+ */
 export function runCommand(
   command: string,
   args: string[],
   cwd: string,
-  allowedExitCodes: number[] = [0]
+  allowedExitCodes: number[] = [0],
+  opts: { timeoutMs?: number } = {}
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     let invocation: SpawnInvocation;
@@ -182,6 +190,22 @@ export function runCommand(
     let stdout = "";
     let stderr = "";
 
+    let timer: NodeJS.Timeout | undefined;
+    if (opts.timeoutMs) {
+      timer = setTimeout(() => {
+        child.kill("SIGTERM");
+        setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        }, KILL_GRACE_MS).unref();
+        // Settle now instead of on "close": a grandchild can keep the pipes open after the child is gone.
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref();
+        const error = new Error(`Command timed out after ${opts.timeoutMs} ms: ${command} ${args.join(" ")}`);
+        reject(Object.assign(error, { code: "ETIMEDOUT", stdout, stderr }));
+      }, opts.timeoutMs);
+    }
+
     child.stdout?.on("data", (chunk) => {
       stdout += chunk.toString();
     });
@@ -190,6 +214,7 @@ export function runCommand(
     });
 
     child.on("error", (error: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
       activeChildren.delete(child);
       if (error.code === "ENOENT") {
         const friendly = new Error(
@@ -203,6 +228,7 @@ export function runCommand(
     });
 
     child.on("close", (code, signal) => {
+      clearTimeout(timer);
       activeChildren.delete(child);
       const exitCode = code ?? 1;
       if (!allowedExitCodes.includes(exitCode)) {

@@ -44,6 +44,24 @@ describe("runCommand", () => {
   });
 });
 
+describe("runCommand timeoutMs", () => {
+  const hang = ["-e", "process.stdout.write('partial');setInterval(()=>{},1000)"];
+
+  it("rejects with ETIMEDOUT, keeps the output so far and stops the child", async () => {
+    const started = Date.now();
+    const err = await runCommand(process.execPath, hang, os.tmpdir(), [0], { timeoutMs: 1000 }).catch((e) => e);
+    expect(err).toMatchObject({ code: "ETIMEDOUT", stdout: "partial" });
+    expect(err.message).toMatch(/timed out after 1000 ms/);
+    expect(Date.now() - started).toBeLessThan(4000);
+    await expect.poll(() => activeChildCount(), { timeout: 4000 }).toBe(0);
+  });
+
+  it("does not affect a command that finishes in time", async () => {
+    const ok = runCommand(process.execPath, ["-e", "console.log(1)"], os.tmpdir(), [0], { timeoutMs: 20_000 });
+    await expect(ok).resolves.toMatchObject({ stdout: "1\n", exitCode: 0 });
+  });
+});
+
 describe("resolveSpawnInvocation (Windows .cmd/.bat CVE-2024-27980-safe spawning)", () => {
   const winEnv: NodeJS.ProcessEnv = {
     ComSpec: "C:\\Windows\\System32\\cmd.exe",

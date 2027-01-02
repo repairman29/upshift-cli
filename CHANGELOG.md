@@ -2,6 +2,21 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **A failed vulnerability audit is no longer reported as zero vulnerabilities and grade A.** When `npm audit`, `pnpm audit` or `yarn audit` errors, times out, or prints something that is not an audit report, `scan` now says `Vulnerabilities: unknown` with the reason, and `radar`, `badge` and `workspaces --score` give no score or grade. The same applies to `plan`, `suggest`, `pr-description`, `notify`, `interactive` and `audit`. See [When the vulnerability audit fails](README.md#when-the-vulnerability-audit-fails).
+- **yarn 1 projects with mixed severities are graded on their real counts.** `yarn audit` exits with a bitmask such as `28`, which was treated as a crash: `scan` failed and `radar` gave grade A.
+- **npm's `offline` setting is detected.** npm skips the audit when it is on but still prints an all-zero report.
+- **`explain --risk`, `plan` and `suggest` use the project's own package manager for the audit** instead of always `npm audit`, which has no lockfile to read in pnpm and yarn projects.
+
+### Changed
+
+- `scan --json` and `radar --json` always include `auditStatus` (`"ok"` or `"unknown"`), plus `auditError` when unknown. `radar --json` can now return `"score": null` and `"grade": "unknown"`.
+- `radar` exits `1`, and the GitHub Action fails unless `fail-on: none`, when the audit should have worked but did not finish. Bun and Yarn 2+, which Upshift cannot audit yet, only get a warning.
+- Audits are stopped after `UPSHIFT_AUDIT_TIMEOUT_MS` (default 5 minutes).
+
 ## 0.6.1 (2027-01-01)
 
 ### Fixed

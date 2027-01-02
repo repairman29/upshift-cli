@@ -90,6 +90,93 @@ describe("action.yml", () => {
   });
 });
 
+describe.skipIf(process.platform === "win32" || spawnSync("jq", ["--version"]).status !== 0)(
+  "action.yml scan and threshold steps",
+  () => {
+    const block = (name: string) =>
+      runBlock(
+        actionSteps().find((s) => s.includes(`- name: ${name}`))!,
+        8
+      );
+    const CLEAN = { counts: { critical: 0, high: 0, total: 0 }, items: [] };
+    const CRITICAL = { counts: { critical: 1, high: 0, total: 1 }, items: [{ name: "x", severity: "critical" }] };
+
+    /** Run the scan step against a stub `upshift` that prints `report`, then the gate on its outputs. */
+    function gate(report: object, failOn = "critical") {
+      const dir = mkdtempSync(path.join(os.tmpdir(), "upshift-gate-"));
+      try {
+        writeFileSync(path.join(dir, "report.json"), JSON.stringify({ outdated: [], ...report }));
+        writeFileSync(path.join(dir, "upshift"), `#!/bin/sh\ncat "${dir}/report.json"\n`);
+        chmodSync(path.join(dir, "upshift"), 0o755);
+        const output = path.join(dir, "out");
+        writeFileSync(output, "");
+        const bash = (script: string, env: Record<string, string>) =>
+          spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+            // The step writes to fixed /tmp paths; keep parallel test runs apart.
+            env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output, ...env },
+            encoding: "utf-8",
+          });
+        const scan = bash(block("Run dependency scan").replaceAll("/tmp/upshift-scan", `${dir}/upshift-scan`), {});
+        expect(scan.status, scan.stderr).toBe(0);
+        const outputs = Object.fromEntries(
+          readFileSync(output, "utf-8")
+            .trim()
+            .split("\n")
+            .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])
+        );
+        const res = bash(block("Enforce failure threshold"), {
+          CRITICAL: outputs["critical-count"],
+          HIGH: outputs["high-count"],
+          VULNS: outputs["vulnerability-count"],
+          AUDIT_STATUS: outputs["audit-status"],
+          AUDIT_ERROR: outputs["audit-error"],
+          FAIL_ON: failOn,
+        });
+        return { outputs, status: res.status, log: res.stdout + res.stderr };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    it("passes a clean audit and fails on a critical one", () => {
+      expect(gate({ vulnerabilities: CLEAN, auditStatus: "ok" })).toMatchObject({
+        status: 0,
+        outputs: { "audit-status": "ok", "critical-count": "0" },
+      });
+      expect(gate({ vulnerabilities: CRITICAL, auditStatus: "ok" }).status).toBe(1);
+    });
+
+    it.each(["critical", "high", "vulnerabilities"])("fail-on: %s fails when the audit did not finish", (failOn) => {
+      const r = gate(
+        { vulnerabilities: null, auditStatus: "unknown", auditError: { code: "AUDIT_TIMEOUT", message: "m" } },
+        failOn
+      );
+      expect(r.status).toBe(1);
+      expect(r.log).toMatch(/::error::.*AUDIT_TIMEOUT/);
+      expect(r.outputs).toMatchObject({ "audit-status": "unknown", "critical-count": "unknown" });
+    });
+
+    it("fail-on: none still passes, and an unsupported package manager only warns", () => {
+      const unknown = (code: string) => ({ vulnerabilities: null, auditStatus: "unknown", auditError: { code } });
+      expect(gate(unknown("AUDIT_FAILED"), "none").status).toBe(0);
+      const r = gate(unknown("AUDIT_UNSUPPORTED"));
+      expect(r.status).toBe(0);
+      expect(r.log).toContain("::warning::");
+    });
+
+    it("warns, but does not start failing, for reports without auditStatus", () => {
+      expect(gate({ vulnerabilities: CLEAN })).toMatchObject({ status: 0, outputs: { "audit-status": "ok" } });
+      // An older CLI on a Yarn 2+ or Bun project, and a Python/Ruby/Go/Rust project, which has no such key.
+      for (const report of [{ vulnerabilities: null }, { ecosystem: "python (pip/poetry/pypi)" }]) {
+        const r = gate(report);
+        expect(r.status).toBe(0);
+        expect(r.log).toContain("::warning::");
+        expect(r.outputs).toMatchObject({ "audit-status": "unknown", "critical-count": "unknown" });
+      }
+    });
+  }
+);
+
 describe.skipIf(process.platform === "win32")("package manager setup script", () => {
   const tmpDirs: string[] = [];
   afterEach(() => {

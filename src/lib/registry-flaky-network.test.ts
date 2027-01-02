@@ -157,6 +157,13 @@ describe("plan's risk check (assessRisk) on a flaky network", () => {
     expect(risk.weeklyDownloads).toBe(0);
   });
 
+  it("a failed audit is 'unknown' in the risk, not 'no vulnerabilities'", async () => {
+    network(() => json({ downloads: 250_000_000 }));
+    const risk = await assessRisk(dir, "ms", "2.1.2", "2.1.3"); // every command throws (see the exec mock)
+    expect(risk).toMatchObject({ level: "low", hasVulnerabilities: false, auditStatus: "unknown" });
+    expect(risk.reasons).toContain("Vulnerabilities in current version unknown (the audit did not finish)");
+  });
+
   it("a downloads API still rate-limited after retries is also 'unknown'", async () => {
     const hits = network(() => rateLimited());
     const risk = await assessRisk(dir, "ms", "2.1.2", "2.1.3");

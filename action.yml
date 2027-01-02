@@ -27,7 +27,7 @@ inputs:
     required: false
     default: "true"
   fail-on:
-    description: "Fail on: none | vulnerabilities | high | critical"
+    description: "Fail on: none | vulnerabilities | high | critical. Unless none, a vulnerability audit that fails to finish also fails the job"
     required: false
     default: "critical"
   comment-on-pr:
@@ -48,16 +48,19 @@ outputs:
     description: "Number of outdated dependencies"
     value: ${{ steps.scan.outputs.outdated-count }}
   vulnerability-count:
-    description: "Number of vulnerabilities"
+    description: "Number of vulnerabilities, or 'unknown' when audit-status is unknown"
     value: ${{ steps.scan.outputs.vulnerability-count }}
   critical-count:
-    description: "Number of critical vulnerabilities"
+    description: "Number of critical vulnerabilities, or 'unknown' when audit-status is unknown"
     value: ${{ steps.scan.outputs.critical-count }}
+  audit-status:
+    description: "ok, or unknown when the vulnerability audit did not finish"
+    value: ${{ steps.scan.outputs.audit-status }}
   health-score:
-    description: "Numeric health score (0-100)"
+    description: "Numeric health score (0-100), empty when audit-status is unknown"
     value: ${{ steps.radar.outputs.health-score }}
   health-grade:
-    description: "Letter health grade (A-F)"
+    description: "Letter health grade (A-F), or 'unknown' when audit-status is unknown"
     value: ${{ steps.radar.outputs.health-grade }}
   package-manager:
     description: "Package manager detected in working-directory (npm | yarn | pnpm)"
@@ -132,10 +135,21 @@ runs:
         fi
 
         OUTDATED=$(jq '.outdated | length // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
+        # No audit result is not zero vulnerabilities. Reports with no auditStatus come from Python, Ruby,
+        # Go and Rust projects (Upshift runs no audit there) or from a CLI older than the field.
+        AUDIT_STATUS=$(jq -r 'if .vulnerabilities == null then "unknown" else (.auditStatus // "ok") end' /tmp/upshift-scan.json)
+        AUDIT_ERROR=$(jq -r 'if .auditStatus then (.auditError.code // "") elif .vulnerabilities == null then "AUDIT_UNSUPPORTED" else "" end' /tmp/upshift-scan.json | tr -cd 'A-Z_')
         VULNS=$(jq '.vulnerabilities.items | length // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
         CRITICAL=$(jq '.vulnerabilities.counts.critical // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
         HIGH=$(jq '.vulnerabilities.counts.high // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
 
+        if [ "$AUDIT_STATUS" != "ok" ]; then
+          VULNS=unknown; CRITICAL=unknown; HIGH=unknown
+          echo "::warning::The vulnerability audit did not finish (${AUDIT_ERROR:-no audit data}). Vulnerabilities are unknown, not zero."
+        fi
+
+        echo "audit-status=$AUDIT_STATUS" >> "$GITHUB_OUTPUT"
+        echo "audit-error=$AUDIT_ERROR" >> "$GITHUB_OUTPUT"
         echo "outdated-count=$OUTDATED" >> "$GITHUB_OUTPUT"
         echo "vulnerability-count=$VULNS" >> "$GITHUB_OUTPUT"
         echo "critical-count=$CRITICAL" >> "$GITHUB_OUTPUT"
@@ -159,7 +173,7 @@ runs:
         echo "health-score=${SCORE}" >> "$GITHUB_OUTPUT"
         echo "health-grade=${GRADE}" >> "$GITHUB_OUTPUT"
 
-        echo "Health: ${SCORE}/100 (${GRADE})"
+        echo "Health: ${SCORE:-no score} (${GRADE:-unknown})"
 
     - name: Write job summary
       shell: bash
@@ -168,13 +182,17 @@ runs:
         VULNS: ${{ steps.scan.outputs.vulnerability-count }}
         CRITICAL: ${{ steps.scan.outputs.critical-count }}
         HIGH: ${{ steps.scan.outputs.high-count }}
+        AUDIT_STATUS: ${{ steps.scan.outputs.audit-status }}
         SCORE: ${{ steps.radar.outputs.health-score }}
         GRADE: ${{ steps.radar.outputs.health-grade }}
       run: |
         {
           echo "## 📦 Upshift Dependency Report"
           echo ""
-          if [ -n "$GRADE" ]; then
+          if [ "$AUDIT_STATUS" = "unknown" ]; then
+            echo "**Health grade: unknown** (the vulnerability audit did not finish)"
+            echo ""
+          elif [ -n "$GRADE" ]; then
             echo "**Health grade: ${GRADE}** (${SCORE}/100)"
             echo ""
           fi
@@ -185,7 +203,10 @@ runs:
           echo "| Critical | ${CRITICAL} |"
           echo "| High | ${HIGH} |"
           echo ""
-          if [ "${CRITICAL:-0}" -gt 0 ] || [ "${HIGH:-0}" -gt 0 ]; then
+          if [ "$AUDIT_STATUS" = "unknown" ]; then
+            echo "⚠️ **Vulnerabilities are unknown.** The audit did not finish, so this is not a clean result. See the scan step's log."
+            echo ""
+          elif [ "${CRITICAL:-0}" -gt 0 ] || [ "${HIGH:-0}" -gt 0 ]; then
             echo "⚠️ **Security vulnerabilities require attention.** Run \`upshift audit --ai\` for AI-powered remediation."
             echo ""
           elif [ "${OUTDATED:-0}" -gt 0 ]; then
@@ -206,6 +227,7 @@ runs:
         UPSHIFT_OUTDATED_COUNT: ${{ steps.scan.outputs.outdated-count }}
         UPSHIFT_VULN_COUNT: ${{ steps.scan.outputs.vulnerability-count }}
         UPSHIFT_CRITICAL_COUNT: ${{ steps.scan.outputs.critical-count }}
+        UPSHIFT_AUDIT_STATUS: ${{ steps.scan.outputs.audit-status }}
         UPSHIFT_HEALTH_SCORE: ${{ steps.radar.outputs.health-score }}
         UPSHIFT_HEALTH_GRADE: ${{ steps.radar.outputs.health-grade }}
       with:
@@ -214,6 +236,7 @@ runs:
           const outdated = parseInt(process.env.UPSHIFT_OUTDATED_COUNT || '0', 10) || 0;
           const vulns = parseInt(process.env.UPSHIFT_VULN_COUNT || '0', 10) || 0;
           const critical = parseInt(process.env.UPSHIFT_CRITICAL_COUNT || '0', 10) || 0;
+          const auditUnknown = process.env.UPSHIFT_AUDIT_STATUS === 'unknown';
           const score = process.env.UPSHIFT_HEALTH_SCORE || '';
           const grade = process.env.UPSHIFT_HEALTH_GRADE || '';
 
@@ -221,7 +244,9 @@ runs:
 
           let body = `## 📦 Upshift Dependency Scan\n\n`;
 
-          if (grade) {
+          if (auditUnknown) {
+            body += `**Health grade: ⚪ unknown** (the vulnerability audit did not finish)\n\n`;
+          } else if (grade) {
             const emoji = gradeEmoji[grade] || '⚪';
             body += `**Health grade: ${emoji} ${grade}** (${score}/100)\n\n`;
           }
@@ -229,10 +254,12 @@ runs:
           body += `| Metric | Count |\n`;
           body += `|--------|-------|\n`;
           body += `| Outdated | ${outdated} |\n`;
-          body += `| Vulnerabilities | ${vulns} |\n`;
-          body += `| Critical | ${critical} |\n\n`;
+          body += `| Vulnerabilities | ${auditUnknown ? 'unknown' : vulns} |\n`;
+          body += `| Critical | ${auditUnknown ? 'unknown' : critical} |\n\n`;
 
-          if (critical > 0) {
+          if (auditUnknown) {
+            body += `⚠️ **Vulnerabilities are unknown.** The audit did not finish, so this is not a clean result. See the scan step's log.\n\n`;
+          } else if (critical > 0) {
             body += `⚠️ **${critical} critical vulnerabilit${critical === 1 ? 'y' : 'ies'} detected.** Run \`upshift audit --ai\` for remediation.\n\n`;
           } else if (vulns > 0) {
             body += `⚠️ Vulnerabilities found. Run \`upshift explain <pkg>\` for details.\n\n`;
@@ -281,8 +308,21 @@ runs:
         CRITICAL: ${{ steps.scan.outputs.critical-count }}
         HIGH: ${{ steps.scan.outputs.high-count }}
         VULNS: ${{ steps.scan.outputs.vulnerability-count }}
+        AUDIT_STATUS: ${{ steps.scan.outputs.audit-status }}
+        AUDIT_ERROR: ${{ steps.scan.outputs.audit-error }}
         FAIL_ON: ${{ inputs.fail-on }}
       run: |
+        # A gate that could not look must not pass. The exception is a project Upshift cannot audit at
+        # all (Bun, Yarn 2+, Python, Ruby, Go): failing every run there would only get the gate removed.
+        if [ "$AUDIT_STATUS" = "unknown" ] && [ "$FAIL_ON" != "none" ]; then
+          if [ "$AUDIT_ERROR" = "AUDIT_UNSUPPORTED" ]; then
+            echo "::warning::fail-on: ${FAIL_ON} was not checked: Upshift has no vulnerability audit for this project type yet."
+            exit 0
+          fi
+          echo "::error::The vulnerability audit did not finish (${AUDIT_ERROR:-no audit data}), so fail-on: ${FAIL_ON} could not be checked. Fix the audit, or set fail-on: none."
+          exit 1
+        fi
+
         case "$FAIL_ON" in
           critical)
             if [ "${CRITICAL:-0}" -gt 0 ]; then

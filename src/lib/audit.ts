@@ -9,6 +9,7 @@ import {
   resolveAIProvider,
 } from "./ai.js";
 import { BUN_AUDIT_UNSUPPORTED, resolvePackageManager, type PackageManager } from "./package-manager.js";
+import { parseAuditReport, runNpmAudit } from "./vulnerability-audit.js";
 
 export type AuditOptions = {
   cwd: string;
@@ -55,8 +56,7 @@ export async function runAudit(options: AuditOptions): Promise<void> {
       });
     }
 
-    const result = await runCommand("npm", ["audit", "--json"], options.cwd, [0, 1, 2]);
-    const auditData = parseNpmAudit(result.stdout);
+    const auditData = toAuditResult(await runNpmAudit(options.cwd));
 
     if (auditData.vulnerabilities.length === 0) {
       spinner.succeed("No vulnerabilities found!");
@@ -128,29 +128,17 @@ function normalizeSeverity(value: unknown): Vulnerability["severity"] {
 
 /**
  * Parse `npm audit --json` (v7+ format) output.
- * - Empty output → empty result.
- * - Non-JSON output or npm's `{ "error": { ... } }` payload (e.g. missing lockfile, registry offline)
- *   → a clear Error instead of a raw SyntaxError or a silent "no vulnerabilities".
+ * - Anything that is not a finished report (empty or non-JSON output, npm's `{ "error": { ... } }`
+ *   payload, an HTTP error body) → a clear Error, never a silent "no vulnerabilities".
  * - Missing/odd fields (`via`, `name`, `severity`, `range`) are tolerated.
  * - Summary counts fall back to counting the parsed vulnerabilities when `metadata` is absent.
  */
 export function parseNpmAudit(stdout: string): AuditResult {
-  const empty: AuditResult = {
-    vulnerabilities: [],
-    summary: { total: 0, critical: 0, high: 0, moderate: 0, low: 0, info: 0 },
-  };
-  if (!stdout.trim()) return empty;
+  return toAuditResult(parseAuditReport("npm", stdout));
+}
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    throw new Error("Could not parse `npm audit --json` output (is a package-lock.json present?).");
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty;
-
-  const data = parsed as {
-    error?: { code?: unknown; summary?: unknown };
+function toAuditResult(report: Record<string, unknown>): AuditResult {
+  const data = report as {
     vulnerabilities?: Record<
       string,
       {
@@ -166,12 +154,6 @@ export function parseNpmAudit(stdout: string): AuditResult {
       vulnerabilities?: Record<string, number>;
     };
   };
-
-  if (data.error && typeof data.error === "object") {
-    const code = typeof data.error.code === "string" ? `${data.error.code}: ` : "";
-    const summary = typeof data.error.summary === "string" && data.error.summary ? data.error.summary : "unknown error";
-    throw new Error(`npm audit failed: ${code}${summary}`);
-  }
 
   const vulnerabilities: Vulnerability[] = Object.entries(data.vulnerabilities ?? {})
     .filter(([, v]) => v && typeof v === "object")

@@ -1,4 +1,5 @@
 import { isMajorBump } from "./version-bump-kind.js";
+import type { AuditStatus } from "./vulnerability-audit.js";
 
 /** Minimal shape of a vulnerability summary (matches `VulnerabilitySummary` in scan.ts). */
 export type VulnerabilityCountsInput = {
@@ -20,11 +21,15 @@ const SEVERITY_KEYS = ["info", "low", "moderate", "high", "critical"] as const;
  * never trusted over the buckets. Non-numeric, non-finite and negative values
  * count as 0; fractional values are floored.
  *
+ * No summary (`null`) means the audit did not finish, so the totals are `null` too: unknown, not zero.
+ *
  * Shared by notifications (`getVulnerabilitySummaryForDirectory`), `radar`,
  * `workspaces` and `badge`.
  */
-export function summarizeVulnerabilityCounts(summary: VulnerabilityCountsInput | undefined): VulnerabilityTotals {
-  if (!summary) return { vulnerabilityCount: 0, criticalCount: 0 };
+export function summarizeVulnerabilityCounts(
+  summary: VulnerabilityCountsInput | undefined
+): VulnerabilityTotals | null {
+  if (!summary) return null;
   const c = summary.counts ?? {};
   const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
@@ -43,21 +48,40 @@ export function summarizeVulnerabilityCounts(summary: VulnerabilityCountsInput |
 
 export type HealthGrade = "A" | "B" | "C" | "D" | "F";
 
-export interface HealthScore {
-  score: number; // 0-100
-  grade: HealthGrade;
+interface HealthScoreBase {
   outdatedCount: number;
-  vulnCount: number;
-  criticalCount: number;
   majorOutdated: number; // packages with major version gap
   details: string[];
+  auditStatus: AuditStatus;
 }
+
+export interface KnownHealthScore extends HealthScoreBase {
+  score: number; // 0-100
+  grade: HealthGrade;
+  vulnCount: number;
+  criticalCount: number;
+  auditStatus: "ok";
+}
+
+/** The audit did not finish. Vulnerabilities can cost up to 60 points, so any grade would be a guess. */
+export interface UnknownHealthScore extends HealthScoreBase {
+  score: null;
+  grade: "unknown";
+  vulnCount: null;
+  criticalCount: null;
+  auditStatus: "unknown";
+}
+
+export type HealthScore = KnownHealthScore | UnknownHealthScore;
 
 export function gradeFor(score: number): HealthGrade {
   return score >= 90 ? "A" : score >= 75 ? "B" : score >= 60 ? "C" : score >= 40 ? "D" : "F";
 }
 
-/** Dependency health score shared by `radar --score` and `workspaces --score`. */
+/**
+ * Dependency health score shared by `radar`, `badge` and `workspaces --score`.
+ * `vulns: null` means the audit did not finish; the result then has no score and no grade.
+ */
 export function computeHealthScore(
   outdated: Array<{ current: string; latest: string }>,
   vulns: VulnerabilityTotals | null
@@ -99,6 +123,10 @@ export function computeHealthScore(
     }
   }
 
+  const shared = { outdatedCount, majorOutdated, details };
+  if (!vulns) {
+    return { score: null, grade: "unknown", vulnCount: null, criticalCount: null, ...shared, auditStatus: "unknown" };
+  }
   score = Math.max(0, Math.round(score));
-  return { score, grade: gradeFor(score), outdatedCount, vulnCount, criticalCount, majorOutdated, details };
+  return { score, grade: gradeFor(score), vulnCount, criticalCount, ...shared, auditStatus: "ok" };
 }
