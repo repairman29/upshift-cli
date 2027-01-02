@@ -1,0 +1,19 @@
+{
+  "name": "bench-odd-specs",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "commander": "10 || 11",
+    "local-utils": "file:./local-utils",
+    "lodash": "latest",
+    "ms": "~2.1.1",
+    "react": "18.2.0",
+    "rxjs": "8.0.0-alpha.14",
+    "semver": ">=7.0.0 <7.6.0",
+    "string-width-cjs": "npm:string-width@^4.2.3",
+    "zod": "3.x"
+  },
+  "optionalDependencies": {
+    "bufferutil": "^4.0.7"
+  }
+}

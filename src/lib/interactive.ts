@@ -7,6 +7,7 @@ import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
 import { runTests as runProjectTests } from "./package-manager.js";
 import { getUpgradeType, isDowngrade } from "./version-bump-kind.js";
+import { tryAuditDependencies } from "./vulnerability-audit.js";
 
 export type InteractiveOptions = {
   cwd: string;
@@ -40,7 +41,7 @@ export async function runInteractive(options: InteractiveOptions): Promise<void>
     // Mark packages with vulnerabilities
     const packages: PackageInfo[] = outdated.map((pkg) => ({
       ...pkg,
-      hasVuln: vulns.has(pkg.name),
+      hasVuln: vulns?.has(pkg.name) ?? false,
     }));
 
     spinner.succeed(`Found ${packages.length} outdated packages`);
@@ -58,6 +59,7 @@ export async function runInteractive(options: InteractiveOptions): Promise<void>
     if (minor.length > 0) console.log(chalk.yellow(`    ${minor.length} minor updates`));
     if (patch.length > 0) console.log(chalk.green(`    ${patch.length} patch updates`));
     if (withVulns.length > 0) console.log(chalk.red(`    ${withVulns.length} with vulnerabilities ⚠️`));
+    if (!vulns) console.log(chalk.yellow("    vulnerabilities unknown (npm audit did not finish)"));
     console.log("");
 
     // Ask what to do
@@ -67,7 +69,10 @@ export async function runInteractive(options: InteractiveOptions): Promise<void>
         { name: "Select packages to upgrade", value: "select" },
         { name: `Upgrade all safe updates (${minor.length + patch.length} packages)`, value: "safe" },
         { name: `Upgrade all patches only (${patch.length} packages)`, value: "patch" },
-        { name: `Fix vulnerabilities first (${withVulns.length} packages)`, value: "vulns" },
+        {
+          name: `Fix vulnerabilities first (${vulns ? `${withVulns.length} packages` : "unknown, npm audit did not finish"})`,
+          value: "vulns",
+        },
         { name: "Upgrade everything to latest", value: "all" },
         { name: "Exit", value: "exit" },
       ],
@@ -180,20 +185,10 @@ export function parseOutdatedJson(stdout: string): Omit<PackageInfo, "hasVuln">[
   return out;
 }
 
-async function getVulnerablePackages(cwd: string): Promise<Set<string>> {
-  try {
-    const result = await runCommand("npm", ["audit", "--json"], cwd, [0, 1, 2]);
-    const stdout = result.stdout.trim();
-    if (!stdout) return new Set();
-
-    const parsed = JSON.parse(stdout) as {
-      vulnerabilities?: Record<string, unknown>;
-    };
-
-    return new Set(Object.keys(parsed.vulnerabilities ?? {}));
-  } catch {
-    return new Set();
-  }
+/** Names of vulnerable packages, or null when the audit did not finish. */
+async function getVulnerablePackages(cwd: string): Promise<Set<string> | null> {
+  const { vulnerabilities } = await tryAuditDependencies("npm", cwd);
+  return vulnerabilities && new Set(vulnerabilities.items.map((item) => item.name));
 }
 
 async function selectPackages(packages: PackageInfo[]): Promise<PackageInfo[]> {

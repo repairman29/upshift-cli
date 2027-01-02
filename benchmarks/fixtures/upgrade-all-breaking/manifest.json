@@ -1,0 +1,11 @@
+{
+	"name": "bench-upgrade-all-breaking",
+	"version": "1.0.0",
+	"private": true,
+	"scripts": { "test": "node --test test.js" },
+	"dependencies": {
+		"chalk": "^4.1.2",
+		"glob": "^8.1.0",
+		"p-limit": "^3.1.0"
+	}
+}

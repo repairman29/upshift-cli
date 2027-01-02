@@ -275,3 +275,48 @@ describe("suggest output", () => {
     }
   });
 });
+
+describe("plan/suggest when the audit did not finish", () => {
+  const outdated = [{ name: "ms", current: "2.1.2", wanted: "2.1.3", latest: "2.1.3" }];
+  const unaudited = {
+    packageManager: "npm",
+    outdated,
+    vulnerabilities: null,
+    auditError: { code: "AUDIT_FAILED" as const, message: "npm audit failed: ENOLOCK" },
+  };
+
+  async function output(run: () => Promise<void>): Promise<string> {
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    await run();
+    const text = out.mock.calls.map((c) => String(c[0])).join("");
+    out.mockRestore();
+    return text;
+  }
+
+  it.each([
+    ["plan", (json: boolean) => runPlan({ cwd: "/nowhere", json })],
+    ["suggest", (json: boolean) => runSuggest({ cwd: "/nowhere", json })],
+  ])("%s says so and does not call the upgrade safe", async (_name, run) => {
+    scanMock.mockResolvedValue(unaudited);
+    const text = await output(() => run(false));
+    expect(text).toContain("npm audit failed: ENOLOCK");
+    expect(text).not.toMatch(/safe to upgrade/i);
+
+    expect(JSON.parse(await output(() => run(true)))).toMatchObject({
+      auditStatus: "unknown",
+      auditError: unaudited.auditError,
+    });
+  });
+
+  it("risk checks reuse the scan's audit instead of running another one", async () => {
+    const memoOf = () => vi.mocked(assessRisk).mock.lastCall![4]!.auditCache!.get(path.resolve("/nowhere"));
+    scanMock.mockResolvedValue(unaudited);
+    await output(() => runPlan({ cwd: "/nowhere", json: true }));
+    await expect(memoOf()).resolves.toBeNull();
+
+    const items = [{ name: "ms", severity: "high" }];
+    scanMock.mockResolvedValue({ packageManager: "pnpm", outdated, vulnerabilities: { counts: {}, items } });
+    await output(() => runPlan({ cwd: "/nowhere", json: true }));
+    await expect(memoOf()).resolves.toEqual(new Set(["ms"]));
+  });
+});

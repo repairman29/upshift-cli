@@ -230,6 +230,23 @@ describe("notifications", () => {
       expect(notification.level).toBe("success");
       expect(notification.title).toContain("All Clear");
     });
+
+    it("never says All Clear when the audit did not finish (null counts)", () => {
+      const failure = { code: "AUDIT_FAILED", message: "npm audit failed: ENOLOCK" } as const;
+      const notification = createScanNotification(0, null, null, [], failure);
+      expect(notification.level).toBe("warning");
+      expect(notification.title).not.toContain("All Clear");
+      expect(notification.message).toContain("Vulnerabilities are unknown: npm audit failed: ENOLOCK");
+      expect(notification.details).toMatchObject({ vulnerabilityCount: null, criticalCount: null });
+    });
+
+    it("stays at info for a package manager Upshift cannot audit", () => {
+      const failure = { code: "AUDIT_UNSUPPORTED", message: "not supported for Bun" } as const;
+      expect(createScanNotification(0, null, null, [], failure)).toMatchObject({
+        level: "info",
+        message: expect.stringContaining("Vulnerabilities are unknown"),
+      });
+    });
   });
 
   describe("createUpgradeNotification", () => {

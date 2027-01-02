@@ -25,6 +25,8 @@ Upshift complements existing dependency tools rather than replacing repository-w
 | **`taze` / `npm-check-updates`** | Fast interactive manifest range rewriting | Runs your test suite per package, catches npm peer-range violations before tests run, restores `package.json` and lockfiles byte for byte on failure, and distinguishes `passed` from `unverified` |
 | **Raw LLM chat** | General migration Q&A | Fetches the package's real release notes between your `from` and `to` versions, runs AST codemods (`ts-morph`) before regex/literal edits in one in-memory buffer, and supports `--rollback-on-fail` |
 
+`npm-check-updates` can also test upgrades one by one (`ncu --doctor`). [benchmarks/RESULTS.md](benchmarks/RESULTS.md) measures the three tools on the same projects from a cold start, including where Upshift is slower or worse.
+
 ## Ecosystem support
 
 - **Deepest path (Node.js):** npm, Yarn Classic, Yarn Berry (2+), pnpm, and Bun for `scan`, `plan`, `suggest`, `debt`, `upgrade`, `upgrade --isolate`, `rollback`, `explain`, `fix`, and [migration templates](migrations/README.md).
@@ -271,6 +273,24 @@ upshift debt --exclude typescript
 - **npm workspaces:** Before `npm install`, `npm outdated` returns `{}`. Upshift detects uninstalled workspaces, queries your configured registry (`npm_config_registry` or `.npmrc`), fills current versions from the root `package-lock.json`, and skips linked sibling workspace packages.
 - **Loud failures on broken manifests:** Invalid `package.json` (`INVALID_PACKAGE_JSON`), invalid `pnpm-workspace.yaml` (`INVALID_MONOREPO_CONFIG`), and unreachable registries (`OUTDATED_FAILED`) exit `1` rather than pretending dependencies are up to date.
 
+## When the vulnerability audit fails
+
+`scan`, `radar`, `badge`, `audit`, `plan`, `suggest`, `pr-description`, `notify` and `workspaces --score` read vulnerabilities from `npm audit`, `pnpm audit` or `yarn audit` (v1). If that audit errors, times out, or prints something that is not an audit report, the result is **unknown**, never zero:
+
+- **`scan --json`** sets `"vulnerabilities": null`, `"auditStatus": "unknown"` and `"auditError": { "code", "message" }`. A finished audit has `"auditStatus": "ok"`. The outdated list is still complete, and the exit code stays `0`.
+- **`radar`** gives no score: `"score": null`, `"grade": "unknown"`. It exits `1`, except for `AUDIT_UNSUPPORTED`. `badge` turns grey and reads `unknown`, and `workspaces --score` leaves that workspace out of the average.
+- **`audit`** exits `1` with the error.
+- **`plan` and `suggest`** keep working, stop calling a step safe, and add the same `auditStatus` and `auditError` fields to `--json`.
+- **The GitHub Action** fails the job unless `fail-on: none`, because a gate that could not look must not pass. For `AUDIT_UNSUPPORTED`, and for Python, Ruby, Go and Rust projects, it only warns.
+
+| `auditError.code` | Meaning |
+|---|---|
+| `AUDIT_FAILED` | The package manager or registry reported an error (no lockfile, no audit endpoint, `5xx`), or the process crashed |
+| `AUDIT_TIMEOUT` | No result within `UPSHIFT_AUDIT_TIMEOUT_MS` (default `300000`) |
+| `AUDIT_INVALID_OUTPUT` | Empty output, output that is not JSON, or JSON that is not an audit report |
+| `AUDIT_OFFLINE` | npm's `offline` setting is on: npm then skips the audit but prints an all-zero report |
+| `AUDIT_UNSUPPORTED` | Upshift cannot read this package manager's audit yet (Bun, Yarn 2+) |
+
 ## `upshift plan --json` output
 
 `upshift plan --json` writes a single JSON document to stdout:
@@ -295,13 +315,13 @@ upshift debt --exclude typescript
 ```
 
 - **Ordering:** Steps sort safest-first by bump tier (`patch` -> `minor` -> `major`), then by risk (`low` -> `medium` -> `high`), breaking ties by declaration order in `package.json` (`dependencies`, then `devDependencies`).
-- **Audit memoization:** Risk checks run `npm audit --json --package-lock-only` once per directory per `plan` or `suggest` invocation.
+- **One audit per run:** Risk checks in `plan` and `suggest` reuse the audit from the scan instead of running another one.
 - **Empty plan:** `{ "steps": [], "message": "No outdated packages" }` (plus `excluded` when applicable).
 - **Failure:** Exit code `1` with error details on stderr and nothing on stdout.
 
 ## Network timeouts and retries
 
-Every registry and webhook request uses bounded timeouts (`UPSHIFT_HTTP_TIMEOUT_MS`, default `10000`) and bounded GET retries (`UPSHIFT_HTTP_RETRIES`, default `2`, max `5`) on HTTP `429`/`502`/`503`/`504` and transient socket errors. Timeouts and `POST` requests are never retried. Approval webhooks (`approval.mode: "webhook"`) wait up to 60 seconds and fail closed if unanswered.
+Every registry and webhook request uses bounded timeouts (`UPSHIFT_HTTP_TIMEOUT_MS`, default `10000`) and bounded GET retries (`UPSHIFT_HTTP_RETRIES`, default `2`, max `5`) on HTTP `429`/`502`/`503`/`504` and transient socket errors. Timeouts and `POST` requests are never retried. The package manager's own audit is stopped after `UPSHIFT_AUDIT_TIMEOUT_MS` (default `300000`). Approval webhooks (`approval.mode: "webhook"`) wait up to 60 seconds and fail closed if unanswered.
 
 ## Replay lab: 50 breaking upgrades, measured
 

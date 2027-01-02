@@ -6,6 +6,7 @@ import { runScanData, type VulnerabilitySummary } from "../lib/scan.js";
 import { copyToClipboard } from "../lib/clipboard.js";
 import { collectExclude, formatExcluded, partitionExcluded, resolveExcludePatterns } from "../lib/exclude.js";
 import { summarizeVulnerabilityCounts } from "../lib/health-score.js";
+import { auditUnknownReason, type AuditFailure } from "../lib/vulnerability-audit.js";
 import type { BatchReport } from "../lib/batch-upgrade.js";
 
 export function prDescriptionCommand(): Command {
@@ -65,7 +66,7 @@ export function prDescriptionCommand(): Command {
           return;
         }
 
-        const description = buildPRDescription(outdated, data.vulnerabilities, options.title);
+        const description = buildPRDescription(outdated, data.vulnerabilities, options.title, data.auditError);
 
         if (options.output) {
           const { writeFileSync } = await import("fs");
@@ -93,10 +94,12 @@ export function prDescriptionCommand(): Command {
 export function buildPRDescription(
   outdated: Array<{ name: string; current: string; latest: string; type?: string }>,
   vulns: VulnerabilitySummary | null,
-  titleOverride?: string
+  titleOverride?: string,
+  auditError?: AuditFailure
 ): string {
   // This read fields the scan never returns, so the vulnerability note never appeared.
-  const { vulnerabilityCount: vulnCount, criticalCount } = summarizeVulnerabilityCounts(vulns);
+  const totals = summarizeVulnerabilityCounts(vulns);
+  const { vulnerabilityCount: vulnCount, criticalCount } = totals ?? { vulnerabilityCount: 0, criticalCount: 0 };
 
   // Separate major vs minor/patch
   const major: typeof outdated = [];
@@ -121,6 +124,13 @@ export function buildPRDescription(
   const lines: string[] = [];
   lines.push(`## ${title}`);
   lines.push("");
+
+  if (!totals) {
+    lines.push(
+      `> ⚠️ **Vulnerability status unknown:** the dependency audit did not complete (${auditUnknownReason(auditError)}). Run an audit before merging.`
+    );
+    lines.push("");
+  }
 
   if (vulnCount > 0) {
     lines.push(

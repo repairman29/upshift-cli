@@ -30,6 +30,7 @@ src/
 └── lib/             # Core upgrade, rollback, scan, explain, fix, migrate, and AI logic
 migrations/          # Bundled framework migration templates (JSON)
 tests/replay-lab/    # 50-case offline breaking-upgrade replay benchmark
+benchmarks/          # cold-start comparison with npm-check-updates and taze
 ```
 
 ## Running Tests and Quality Gates
@@ -45,6 +46,8 @@ npm run audit:tarball
 
 - **Docs guard (`src/docs.test.ts`):** Verifies that every Markdown file links only to the public `repairman29/upshift-cli` repository, all relative links and `#anchors` resolve, all `upshift <command>` examples use real commands and flags, and every visible CLI command is documented in `README.md`.
 - **Replay lab (`npm run bench:replay`):** Replays 50 breaking upgrades offline against real npm and a loopback registry. Run `npm run bench:replay -- --check` after touching upgrade, rollback, or migration template code.
+
+- **Cold benchmark (`node benchmarks/cold-sota-bench.mjs`):** Compares the built CLI with npm-check-updates and taze in fresh containers and rewrites [benchmarks/RESULTS.md](benchmarks/RESULTS.md). Run it after changes that affect scan or upgrade speed. Not part of CI.
 
 ## Pull Request Guidelines
 

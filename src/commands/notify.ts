@@ -2,7 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
 import { sendNotification, createScanNotification, type NotificationConfig } from "../lib/notifications.js";
-import { getOutdatedPackages, resolvePackageManager, type PackageManager } from "../lib/package-manager.js";
+import { getOutdatedPackages, resolvePackageManager } from "../lib/package-manager.js";
 import { getVulnerabilitySummaryForDirectory } from "../lib/scan.js";
 import { validateOrExit, webhookUrlSchema } from "../lib/validate.js";
 
@@ -46,13 +46,6 @@ export function findEmptyChannelFlags(options: { slack?: unknown; discord?: unkn
     if (typeof value === "string" && value.trim() === "") empty.push(`--${flag}`);
   }
   return empty;
-}
-
-async function auditTotalsForNotify(
-  cwd: string,
-  pm: PackageManager
-): Promise<{ vulnerabilityCount: number; criticalCount: number }> {
-  return getVulnerabilitySummaryForDirectory(cwd, pm);
 }
 
 async function runNotify(options: {
@@ -154,7 +147,10 @@ async function runNotify(options: {
     const outdated = await getOutdatedPackages(options.cwd, pm);
 
     const outdatedCount = outdated.length;
-    const { vulnerabilityCount, criticalCount } = await auditTotalsForNotify(options.cwd, pm);
+    const { vulnerabilityCount, criticalCount, auditError } = await getVulnerabilitySummaryForDirectory(
+      options.cwd,
+      pm
+    );
 
     const topPackages = outdated.slice(0, 5).map((p) => ({
       name: p.name,
@@ -164,7 +160,7 @@ async function runNotify(options: {
 
     spinner.text = "Sending notification...";
 
-    const payload = createScanNotification(outdatedCount, vulnerabilityCount, criticalCount, topPackages);
+    const payload = createScanNotification(outdatedCount, vulnerabilityCount, criticalCount, topPackages, auditError);
 
     const results = await sendNotification(payload, config);
 
@@ -189,7 +185,11 @@ async function runNotify(options: {
     }
 
     const vulnLine =
-      vulnerabilityCount > 0 ? `, ${vulnerabilityCount} vulnerabilities (${criticalCount} critical)` : "";
+      vulnerabilityCount === null
+        ? ", vulnerabilities unknown"
+        : vulnerabilityCount > 0
+          ? `, ${vulnerabilityCount} vulnerabilities (${criticalCount} critical)`
+          : "";
     console.log(chalk.gray(`\nReported ${outdatedCount} outdated package(s)${vulnLine}.`));
   } catch (error) {
     spinner.fail("Failed");

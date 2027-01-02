@@ -376,6 +376,7 @@ describe("scan (upshift scan --json / suggest) with Bun", () => {
       packageManager: "bun",
       outdated: [{ name: "ms", current: "2.0.0", wanted: "2.0.0", latest: "2.1.3", type: "dependencies" }],
       vulnerabilities: null,
+      auditError: { code: "AUDIT_UNSUPPORTED", message: BUN_AUDIT_UNSUPPORTED },
     });
     expect(run.mock.calls.map((c) => c[0])).toEqual(["bun"]);
   });

@@ -30,7 +30,8 @@ export function planCommand(): Command {
 Patterns from --exclude add to .upshiftrc.json "exclude" / "ignore" (names or globs; "*" also matches "/").
 
 --json prints { packageManager, mode, steps: [{ order, name, current, target, upgradeType, risk, reason }] }
-(+ "excluded" when packages were left out). With nothing outdated it is { steps: [], message }.
+(+ "excluded" when packages were left out; + "auditStatus" and "auditError" when the vulnerability audit
+did not finish). With nothing outdated it is { steps: [], message }.
 On failure: exit 1, the error on stderr, nothing on stdout. Full contract: README "upshift plan --json output".
 
 Examples:

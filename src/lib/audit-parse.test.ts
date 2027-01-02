@@ -2,10 +2,14 @@ import { describe, it, expect } from "vitest";
 import { parseNpmAudit } from "./audit.js";
 
 describe("parseNpmAudit", () => {
-  it("returns an empty result for empty output", () => {
-    const r = parseNpmAudit("   \n");
+  it("returns an empty result for a finished report with no findings", () => {
+    const r = parseNpmAudit(JSON.stringify({ vulnerabilities: {}, metadata: { vulnerabilities: { total: 0 } } }));
     expect(r.vulnerabilities).toEqual([]);
     expect(r.summary.total).toBe(0);
+  });
+
+  it("throws on empty output instead of reporting zero vulns", () => {
+    expect(() => parseNpmAudit("   \n")).toThrow(/printed no report/);
   });
 
   it("throws a clear error on non-JSON output instead of a raw SyntaxError", () => {
@@ -17,9 +21,14 @@ describe("parseNpmAudit", () => {
     expect(() => parseNpmAudit(out)).toThrow("npm audit failed: ENOLOCK: This command requires an existing lockfile.");
   });
 
-  it("tolerates non-object JSON", () => {
-    expect(parseNpmAudit("null").vulnerabilities).toEqual([]);
-    expect(parseNpmAudit("[]").vulnerabilities).toEqual([]);
+  it.each(["null", "[]", "{}", '"ok"'])("throws on JSON that is not an audit report: %s", (out) => {
+    expect(() => parseNpmAudit(out)).toThrow(/not an audit report/);
+  });
+
+  it("throws on an HTTP error body, which has no `error` key", () => {
+    expect(() => parseNpmAudit(JSON.stringify({ message: "404 Not Found", statusCode: 404 }))).toThrow(
+      "npm audit failed: 404 Not Found"
+    );
   });
 
   it("parses vulnerabilities, titles, urls and fix versions", () => {

@@ -2,7 +2,7 @@
  * `--json` output schema contract for `scan`, `debt` and `plan`: the exact set of keys and their
  * types, for the normal, empty, excluded and failure cases. CI jobs and dashboards parse these
  * documents, so adding a key is a deliberate change (update this file) and removing or retyping
- * one is a breaking change. Optional keys (`excluded`, `licenses`, `currentSource`) are listed
+ * one is a breaking change. Optional keys (`excluded`, `licenses`, `currentSource`, `auditError`) are listed
  * separately and must be absent unless they carry data.
  *
  * Known inconsistencies pinned as they are today (changing them is a schema change):
@@ -73,14 +73,22 @@ const ERROR_DOC: Shape = { required: { error: "object" } };
 const ERROR_BODY: Shape = { required: { code: "string", message: "string" } };
 
 const SCAN: Shape = {
-  required: { status: "string", packageManager: "string", outdated: "array", vulnerabilities: ["object", "null"] },
-  optional: { excluded: "array", licenses: "object" },
+  required: {
+    status: "string",
+    packageManager: "string",
+    outdated: "array",
+    vulnerabilities: ["object", "null"],
+    auditStatus: "string",
+  },
+  optional: { excluded: "array", licenses: "object", auditError: "object" },
 };
 const SCAN_OUTDATED: Shape = {
   required: { name: "string", current: "string", wanted: "string", latest: "string" },
   optional: { type: "string", currentSource: "string" },
 };
 const SCAN_VULNS: Shape = { required: { counts: "object", items: "array" } };
+
+const AUDIT_ERROR: Shape = { required: { code: "string", message: "string" } };
 
 const DEBT: Shape = {
   required: {
@@ -108,7 +116,8 @@ const DEBT_ENTRY: Shape = {
 
 const PLAN: Shape = {
   required: { packageManager: "string", mode: "string", steps: "array" },
-  optional: { excluded: "array" },
+  // auditStatus/auditError appear only when the audit did not finish.
+  optional: { excluded: "array", auditStatus: "string", auditError: "object" },
 };
 const PLAN_EMPTY: Shape = { required: { steps: "array", message: "string" }, optional: { excluded: "array" } };
 const PLAN_STEP: Shape = {
@@ -238,8 +247,8 @@ describe("scan --json schema", () => {
     expect(await cli(scanCommand(), ["--json"])).toBe(0);
     const d = doc() as Record<string, unknown>;
     expectShape(d, SCAN);
-    expect(Object.keys(d)).toEqual(["status", "packageManager", "outdated", "vulnerabilities"]);
-    expect(d).toMatchObject({ status: "ok", packageManager: "npm" });
+    expect(Object.keys(d)).toEqual(["status", "packageManager", "outdated", "vulnerabilities", "auditStatus"]);
+    expect(d).toMatchObject({ status: "ok", packageManager: "npm", auditStatus: "ok" });
     expectEach(d.outdated, SCAN_OUTDATED, "outdated");
     expectShape(d.vulnerabilities, SCAN_VULNS, "vulnerabilities");
   });
@@ -252,10 +261,13 @@ describe("scan --json schema", () => {
     expect(outdated.find((e) => e.name === "react")).not.toHaveProperty("currentSource");
   });
 
-  it("vulnerabilities is null when no audit data is available", async () => {
+  it("audit unknown: vulnerabilities is null, auditStatus is unknown and auditError says why", async () => {
     project({ audit: "none" });
     expect(await cli(scanCommand(), ["--json"])).toBe(0);
-    expect((doc() as { vulnerabilities: unknown }).vulnerabilities).toBeNull();
+    const d = doc() as Record<string, unknown>;
+    expectShape(d, SCAN);
+    expect(d).toMatchObject({ vulnerabilities: null, auditStatus: "unknown" });
+    expectShape(d.auditError, AUDIT_ERROR, "auditError");
   });
 
   it("empty: outdated is [] (never omitted)", async () => {
@@ -272,7 +284,14 @@ describe("scan --json schema", () => {
     const d = doc() as Record<string, unknown>;
     expectShape(d, SCAN);
     expectEach(d.excluded, EXCLUDED_ITEM, "excluded");
-    expect(Object.keys(d)).toEqual(["status", "packageManager", "outdated", "vulnerabilities", "excluded"]);
+    expect(Object.keys(d)).toEqual([
+      "status",
+      "packageManager",
+      "outdated",
+      "vulnerabilities",
+      "auditStatus",
+      "excluded",
+    ]);
   });
 
   it("failure: exactly one {error:{code,message}} document and exit 1", async () => {
@@ -355,6 +374,7 @@ describe("plan --json schema", () => {
     const d = doc() as Record<string, unknown>;
     expectShape(d, PLAN);
     expect(d).toMatchObject({ packageManager: "npm", mode: "all" });
+    expect(d).not.toHaveProperty("auditStatus");
     expectEach(d.steps, PLAN_STEP, "steps");
     const steps = d.steps as Array<{ order: number; upgradeType: string; risk: string }>;
     expect(steps.map((s) => s.order)).toEqual(steps.map((_, i) => i + 1));
@@ -362,6 +382,16 @@ describe("plan --json schema", () => {
       expect(["major", "minor", "patch"]).toContain(s.upgradeType);
       expect(["low", "medium", "high"]).toContain(s.risk);
     }
+  });
+
+  it("audit unknown: adds auditStatus and auditError, and no step claims to be safe", async () => {
+    project({ audit: "none" });
+    expect(await cli(planCommand(), ["--json"])).toBe(0);
+    const d = doc() as { steps: Array<{ reason: string }>; auditStatus: string; auditError: unknown };
+    expectShape(d, PLAN);
+    expect(d.auditStatus).toBe("unknown");
+    expectShape(d.auditError, AUDIT_ERROR, "auditError");
+    expect(d.steps.map((s) => s.reason)).not.toContain("Safe to upgrade");
   });
 
   it("--mode is echoed and filters steps without changing the shape", async () => {

@@ -114,6 +114,14 @@ describe("pr-description vulnerability note", () => {
     );
   });
 
+  it("says the status is unknown when the audit did not finish", () => {
+    const failure = { code: "AUDIT_FAILED", message: "npm audit failed: ENOLOCK" } as const;
+    expect(buildPRDescription(outdated, null, undefined, failure)).toContain(
+      "**Vulnerability status unknown:** the dependency audit did not complete (npm audit failed: ENOLOCK)."
+    );
+    expect(buildPRDescription(outdated, { counts: { total: 0 }, items: [] })).not.toContain("unknown");
+  });
+
   it("is absent without vulnerabilities or audit data", () => {
     expect(buildPRDescription(outdated, { counts: { total: 0 }, items: [] })).not.toContain("known vulnerab");
     expect(buildPRDescription(outdated, null)).not.toContain("known vulnerab");

@@ -11,6 +11,13 @@ import { fetchWithRetry, fetchWithTimeout } from "./http.js";
 import { getRegistryOutdated, getYarnBerryOutdated, isYarnBerry, npmRegistry } from "./yarn-berry.js";
 import { npmWorkspaceContext } from "./npm-workspace.js";
 import {
+  auditStatusJson,
+  auditUnknownReason,
+  tryAuditDependencies,
+  type AuditFailure,
+  type VulnerabilitySummary,
+} from "./vulnerability-audit.js";
+import {
   detectEcosystem,
   getPythonOutdated,
   getRubyOutdated,
@@ -62,7 +69,10 @@ async function uploadReport(uploadUrl: string, token: string, report: Record<str
 export type ScanData = {
   packageManager: string;
   outdated: OutdatedEntry[];
+  /** null means unknown (see `auditError`), never "none found". */
   vulnerabilities: VulnerabilitySummary | null;
+  /** Why `vulnerabilities` is null. Absent when the audit worked or was not requested. */
+  auditError?: AuditFailure;
 };
 
 /**
@@ -72,10 +82,9 @@ export type ScanData = {
 export async function runScanData(cwd: string, opts: { vulnerabilities?: boolean } = {}): Promise<ScanData> {
   const packageManager = detectPackageManager(cwd);
   const outdated = await getOutdatedDependencies(packageManager, cwd);
-  // Vulnerability data is optional here: an audit failure means "unavailable" (null), not a failed scan.
-  const vulnerabilities =
-    opts.vulnerabilities === false ? null : await getVulnerabilities(packageManager, cwd).catch(() => null);
-  return { packageManager, outdated, vulnerabilities };
+  if (opts.vulnerabilities === false) return { packageManager, outdated, vulnerabilities: null };
+  // A failed audit degrades the scan to "vulnerabilities unknown"; it does not fail it.
+  return { packageManager, outdated, ...(await tryAuditDependencies(packageManager, cwd)) };
 }
 
 /** Returns raw scan data for use by suggest/plan/Radar, or null if the scan failed. Node only. */
@@ -161,7 +170,8 @@ export async function runScan(options: ScanOptions): Promise<void> {
       await getOutdatedDependencies(packageManager, options.cwd),
       excludePatterns
     );
-    const vulnerabilities = await getVulnerabilities(packageManager, options.cwd);
+    const { vulnerabilities, auditError } = await tryAuditDependencies(packageManager, options.cwd);
+    const auditJson = auditStatusJson({ vulnerabilities, auditError });
 
     let licenses: Record<string, string> | undefined;
     if (options.licenses && packageManager === "npm") {
@@ -174,6 +184,7 @@ export async function runScan(options: ScanOptions): Promise<void> {
           packageManager,
           outdated,
           vulnerabilities,
+          ...auditJson,
           licenses: licenses ?? undefined,
           excluded: excluded.length ? excluded : undefined,
           cwd: options.cwd,
@@ -193,7 +204,7 @@ export async function runScan(options: ScanOptions): Promise<void> {
       });
     }
 
-    spinner.succeed("Scan complete");
+    spinner.succeed(vulnerabilities ? "Scan complete" : "Scan complete, but without vulnerability results");
 
     if (options.json) {
       const out: Record<string, unknown> = {
@@ -201,14 +212,16 @@ export async function runScan(options: ScanOptions): Promise<void> {
         packageManager,
         outdated,
         vulnerabilities,
+        ...auditJson,
       };
+      if (!vulnerabilities) console.error(`Warning: vulnerabilities are unknown: ${auditUnknownReason(auditError)}`);
       if (licenses) out.licenses = licenses;
       if (excluded.length) out.excluded = excluded;
       process.stdout.write(JSON.stringify(out, null, 2) + "\n");
       return;
     }
 
-    renderHumanOutput(packageManager, outdated, vulnerabilities, licenses);
+    renderHumanOutput(packageManager, outdated, vulnerabilities, licenses, auditError);
     renderExcluded(excluded);
   } catch (error) {
     spinner.fail("Scan failed");
@@ -216,16 +229,7 @@ export async function runScan(options: ScanOptions): Promise<void> {
   }
 }
 
-export type VulnerabilitySummary = {
-  counts: Record<string, number>;
-  items: Array<{
-    name: string;
-    severity: string;
-    range?: string;
-    fixAvailable?: boolean | { name: string; version: string; isSemVerMajor?: boolean };
-    via?: Array<string | { name: string; title?: string }>;
-  }>;
-};
+export type { VulnerabilitySummary };
 
 async function getLicenses(cwd: string): Promise<Record<string, string>> {
   const { readFileSync, existsSync } = await import("fs");
@@ -504,139 +508,17 @@ async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: s
   return [];
 }
 
-async function getVulnerabilities(packageManager: PackageManager, cwd: string): Promise<VulnerabilitySummary | null> {
-  if (packageManager === "npm") {
-    const result = await runCommand("npm", ["audit", "--json"], cwd, [0, 1, 2]);
-    const stdout = result.stdout.trim();
-    if (!stdout) return null;
-
-    const parsed = JSON.parse(stdout) as {
-      metadata?: { vulnerabilities?: Record<string, number> };
-      vulnerabilities?: Record<
-        string,
-        {
-          name: string;
-          severity: string;
-          range?: string;
-          fixAvailable?: boolean | { name: string; version: string; isSemVerMajor?: boolean };
-          via?: Array<string | { name: string; title?: string }>;
-        }
-      >;
-    };
-
-    const counts = parsed.metadata?.vulnerabilities ?? {};
-    const items = Object.values(parsed.vulnerabilities ?? {}).map((item) => ({
-      name: item.name,
-      severity: item.severity,
-      range: item.range,
-      fixAvailable: item.fixAvailable,
-      via: item.via,
-    }));
-
-    return { counts, items };
-  }
-
-  if (packageManager === "yarn") {
-    // Yarn 2+ replaced `yarn audit` with `yarn npm audit` (different output): report "unavailable"
-    // rather than parsing nothing into a false zero.
-    if (isYarnBerry(cwd)) return null;
-    // yarn audit --json outputs NDJSON with advisories
-    const result = await runCommand("yarn", ["audit", "--json"], cwd, [0, 1, 2, 4, 8, 16]);
-    const stdout = result.stdout.trim();
-    if (!stdout) return null;
-
-    const counts: Record<string, number> = {};
-    const items: VulnerabilitySummary["items"] = [];
-
-    for (const line of stdout.split("\n")) {
-      try {
-        const obj = JSON.parse(line) as {
-          type?: string;
-          data?: {
-            advisory?: {
-              module_name?: string;
-              severity?: string;
-              vulnerable_versions?: string;
-              title?: string;
-            };
-            vulnerabilities?: { info?: number; low?: number; moderate?: number; high?: number; critical?: number };
-          };
-        };
-        if (obj.type === "auditAdvisory" && obj.data?.advisory) {
-          const adv = obj.data.advisory;
-          items.push({
-            name: adv.module_name ?? "unknown",
-            severity: adv.severity ?? "unknown",
-            range: adv.vulnerable_versions,
-            via: adv.title ? [adv.title] : undefined,
-          });
-        }
-        if (obj.type === "auditSummary" && obj.data?.vulnerabilities) {
-          const v = obj.data.vulnerabilities;
-          if (v.info) counts["info"] = v.info;
-          if (v.low) counts["low"] = v.low;
-          if (v.moderate) counts["moderate"] = v.moderate;
-          if (v.high) counts["high"] = v.high;
-          if (v.critical) counts["critical"] = v.critical;
-        }
-      } catch {
-        // skip malformed lines
-      }
-    }
-
-    return { counts, items };
-  }
-
-  if (packageManager === "pnpm") {
-    // pnpm audit --json
-    const result = await runCommand("pnpm", ["audit", "--json"], cwd, [0, 1, 2]);
-    const stdout = result.stdout.trim();
-    if (!stdout) return null;
-
-    try {
-      const parsed = JSON.parse(stdout) as {
-        metadata?: { vulnerabilities?: Record<string, number> };
-        advisories?: Record<
-          string,
-          {
-            module_name?: string;
-            severity?: string;
-            vulnerable_versions?: string;
-            title?: string;
-          }
-        >;
-      };
-
-      const counts = parsed.metadata?.vulnerabilities ?? {};
-      const items = Object.values(parsed.advisories ?? {}).map((adv) => ({
-        name: adv.module_name ?? "unknown",
-        severity: adv.severity ?? "unknown",
-        range: adv.vulnerable_versions,
-        via: adv.title ? [adv.title] : undefined,
-      }));
-
-      return { counts, items };
-    } catch {
-      return null;
-    }
-  }
-
-  return null;
-}
-
 /**
- * Aggregate vulnerability counts for notifications (npm, yarn, pnpm audit).
+ * Aggregate vulnerability counts for notifications. Counts are null, with the reason in `auditError`,
+ * when the audit did not finish: a notification must not turn that into "no known vulnerabilities".
  */
 export async function getVulnerabilitySummaryForDirectory(
   cwd: string,
   pm: PackageManager
-): Promise<{ vulnerabilityCount: number; criticalCount: number }> {
-  try {
-    const summary = await getVulnerabilities(pm, cwd);
-    return summarizeVulnerabilityCounts(summary);
-  } catch {
-    return { vulnerabilityCount: 0, criticalCount: 0 };
-  }
+): Promise<{ vulnerabilityCount: number | null; criticalCount: number | null; auditError?: AuditFailure }> {
+  const { vulnerabilities, auditError } = await tryAuditDependencies(pm, cwd);
+  const totals = summarizeVulnerabilityCounts(vulnerabilities);
+  return totals ?? { vulnerabilityCount: null, criticalCount: null, auditError };
 }
 
 function renderExcluded(excluded: ExcludedPackage[]): void {
@@ -647,7 +529,8 @@ function renderHumanOutput(
   packageManager: string,
   outdated: OutdatedEntry[],
   vulnerabilities: VulnerabilitySummary | null,
-  licenses?: Record<string, string>
+  licenses?: Record<string, string>,
+  auditError?: AuditFailure
 ): void {
   process.stdout.write(chalk.bold(`Package manager: ${packageManager}\n`));
   process.stdout.write("\n");
@@ -668,6 +551,11 @@ function renderHumanOutput(
   }
 
   process.stdout.write("\n");
+  if (auditError) {
+    process.stdout.write(chalk.yellow(`Vulnerabilities: unknown (${auditUnknownReason(auditError)})\n`));
+    process.stdout.write(chalk.yellow("This is not a clean result: no vulnerability check was completed.\n"));
+    return;
+  }
   if (!vulnerabilities) {
     process.stdout.write(chalk.gray("No vulnerability data available.\n"));
     return;

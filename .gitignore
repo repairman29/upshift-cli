@@ -10,3 +10,6 @@ coverage/
 
 # local agent lock files (never commit)
 .chump-locks/
+
+# benchmark downloads and tool installs (benchmarks/cold-sota-bench.mjs)
+benchmarks/.cache/

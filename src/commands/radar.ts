@@ -1,9 +1,10 @@
 import { Command } from "commander";
 import chalk from "chalk";
-import { computeHealthScore, summarizeVulnerabilityCounts } from "../lib/health-score.js";
+import { computeHealthScore, summarizeVulnerabilityCounts, type UnknownHealthScore } from "../lib/health-score.js";
 import { writeJson, writeJsonError } from "../lib/json-output.js";
 import ora from "ora";
 import { runScanForSuggest } from "../lib/scan.js";
+import { auditUnknownReason } from "../lib/vulnerability-audit.js";
 
 export function radarCommand(): Command {
   return new Command("radar")
@@ -24,6 +25,25 @@ function gradeColor(grade: string): (s: string) => string {
   return chalk.red;
 }
 
+function renderUnknownScore(result: UnknownHealthScore, reason: string): void {
+  console.log("");
+  console.log(chalk.bold("  Dependency Health Score"));
+  console.log("");
+  console.log(`  Grade: ${chalk.yellow("unknown")}  ${chalk.gray("(no score without a vulnerability audit)")}`);
+  console.log("");
+  console.log(chalk.yellow(`  Vulnerabilities: unknown (${reason})`));
+  if (result.details.length > 0) {
+    console.log("");
+    console.log(chalk.gray("  Known deductions:"));
+    for (const d of result.details) console.log(chalk.gray(`    ${d}`));
+  }
+  console.log("");
+  console.log(
+    chalk.gray(`  Packages: ${result.outdatedCount} outdated (${result.majorOutdated} major gaps) · audit unknown`)
+  );
+  console.log("");
+}
+
 async function runRadarScore(options: { cwd: string; json?: boolean }) {
   const spinner = ora({ text: "Computing dependency health score...", isSilent: Boolean(options.json) }).start();
 
@@ -40,6 +60,16 @@ async function runRadarScore(options: { cwd: string; json?: boolean }) {
 
     const vulns = summarizeVulnerabilityCounts(data.vulnerabilities);
     const result = computeHealthScore(data.outdated, vulns);
+
+    if (result.score === null) {
+      // No score: whether this fails a CI job depends on the cause. A package manager Upshift cannot
+      // audit is a standing limitation; an audit that should have worked and didn't is a failure.
+      const failed = data.auditError?.code !== "AUDIT_UNSUPPORTED";
+      if (options.json) writeJson({ ...result, ...(data.auditError ? { auditError: data.auditError } : {}) });
+      else renderUnknownScore(result, auditUnknownReason(data.auditError));
+      if (failed) process.exitCode = 1;
+      return;
+    }
 
     if (options.json) {
       writeJson(result);

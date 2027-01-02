@@ -8,6 +8,7 @@ import { runScanForSuggest } from "./scan.js";
 import { getUpgradeType, isDowngrade } from "./version-bump-kind.js";
 import { assessRisk, type AuditMemo } from "./explain.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns } from "./exclude.js";
+import { auditMemoFromScan, auditStatusJson, auditUnknownReason } from "./vulnerability-audit.js";
 import { readFileSync, existsSync } from "fs";
 import path from "path";
 
@@ -79,7 +80,7 @@ export async function runPlan(options: PlanOptions): Promise<void> {
   }
 
   const declaredOrder = getDeclaredOrder(options.cwd);
-  const auditCache: AuditMemo = new Map();
+  const auditCache: AuditMemo = auditMemoFromScan(options.cwd, data);
   const steps: Array<PlanStep & { declaredOrder: number }> = [];
   let fallbackIndex = 0;
 
@@ -96,7 +97,9 @@ export async function runPlan(options: PlanOptions): Promise<void> {
         ? "Major or high risk - review breaking changes and run tests"
         : risk.level === "medium"
           ? "Review changelog before upgrading"
-          : "Safe to upgrade";
+          : data.auditError
+            ? "Low risk, but vulnerabilities in the current version are unknown"
+            : "Safe to upgrade";
 
     const declaredIndex = declaredOrder.indexOf(entry.name);
     steps.push({
@@ -143,6 +146,8 @@ export async function runPlan(options: PlanOptions): Promise<void> {
             reason,
           })),
           ...excludedJson,
+          // Only when degraded: a plan step's risk then rests on version and popularity alone.
+          ...(data.auditError ? auditStatusJson(data) : {}),
         },
         null,
         2
@@ -166,6 +171,13 @@ export async function runPlan(options: PlanOptions): Promise<void> {
     const riskColor = s.risk === "low" ? chalk.green : s.risk === "medium" ? chalk.yellow : chalk.red;
     process.stdout.write(
       `  ${s.order}. ${chalk.cyan(s.name)} ${s.current} -> ${s.target} ${riskColor(`(${s.risk}, ${s.upgradeType})`)} - ${s.reason}\n`
+    );
+  }
+  if (data.auditError) {
+    process.stdout.write(
+      chalk.yellow(
+        `\nVulnerabilities are unknown, so they are not part of these risks: ${auditUnknownReason(data.auditError)}\n`
+      )
     );
   }
   if (excluded.length) process.stdout.write(chalk.gray(`\n${formatExcluded(excluded)}\n`));

@@ -46,11 +46,14 @@ class ExitError extends Error {
 
 async function runCli(cmd: { parseAsync: (argv: string[]) => Promise<unknown> }, args: string[]): Promise<number> {
   try {
+    process.exitCode = undefined;
     await cmd.parseAsync(["node", "upshift", ...args]);
-    return 0;
+    return Number(process.exitCode ?? 0);
   } catch (e) {
     if (e instanceof ExitError) return e.code ?? 0;
     throw e;
+  } finally {
+    process.exitCode = undefined;
   }
 }
 
@@ -181,6 +184,33 @@ describe("workspaces --score --json", () => {
     expect(report.average).toEqual({ score: 80, grade: "B", scoredCount: 1 });
   });
 
+  it("leaves a workspace whose audit did not finish out of the average (regression: it scored 100/A)", async () => {
+    writeJson("package.json", { name: "root", workspaces: ["packages/*"] });
+    writeJson("packages/a/package.json", { name: "a" });
+    writeJson("packages/b/package.json", { name: "b" });
+    vi.mocked(runScanForSuggest)
+      .mockResolvedValueOnce({
+        packageManager: "npm",
+        outdated: [],
+        vulnerabilities: null,
+        auditError: { code: "AUDIT_TIMEOUT", message: "npm audit did not finish within 120s" },
+      })
+      .mockResolvedValueOnce({
+        packageManager: "npm",
+        outdated: [],
+        vulnerabilities: { counts: { critical: 2, total: 2 }, items: [] },
+      });
+
+    expect(await runCli(workspacesCommand(), ["--score", "--json", "--cwd", dir])).toBe(0);
+    const report = json();
+    expect(report.workspaces[0]).toMatchObject({
+      status: "unknown",
+      score: { score: null, grade: "unknown" },
+      error: "npm audit did not finish within 120s",
+    });
+    expect(report.average).toEqual({ score: 70, grade: "C", scoredCount: 1 });
+  });
+
   it("emits an empty report for a single package", async () => {
     writeJson("package.json", { name: "single" });
     await runWorkspacesScore(dir, true);
@@ -202,6 +232,21 @@ describe("radar --json", () => {
     const code = await runCli(radarCommand(), ["--json", "--cwd", dir]);
     expect(code).toBe(0);
     expect(json()).toMatchObject({ score: 80, grade: "B", vulnCount: 2, criticalCount: 1 });
+  });
+
+  it.each([
+    ["AUDIT_FAILED", 1],
+    ["AUDIT_UNSUPPORTED", 0], // Bun and Yarn 2+: no audit to run, so nothing failed
+  ] as const)("audit unknown (%s): no score, exit %i, and the reason", async (code, exit) => {
+    const auditError = { code, message: "why" };
+    vi.mocked(runScanForSuggest).mockResolvedValueOnce({
+      packageManager: "npm",
+      outdated: [],
+      vulnerabilities: null,
+      auditError,
+    });
+    expect(await runCli(radarCommand(), ["--json", "--cwd", dir])).toBe(exit);
+    expect(json()).toMatchObject({ score: null, grade: "unknown", auditStatus: "unknown", auditError });
   });
 
   it("emits a JSON error when dependencies cannot be read", async () => {

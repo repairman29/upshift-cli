@@ -47,7 +47,7 @@ describe("summarizeVulnerabilityCounts", () => {
   });
 
   it("handles null and junk values", () => {
-    expect(summarizeVulnerabilityCounts(null)).toEqual({ vulnerabilityCount: 0, criticalCount: 0 });
+    expect(summarizeVulnerabilityCounts(null)).toBeNull(); // no audit result: unknown, not zero
     expect(
       summarizeVulnerabilityCounts({
         counts: { low: -1, high: Number.NaN, critical: "2" as unknown as number },
@@ -58,8 +58,10 @@ describe("summarizeVulnerabilityCounts", () => {
 });
 
 describe("computeHealthScore", () => {
+  const clean = { vulnerabilityCount: 0, criticalCount: 0 };
+
   it("scores a clean project 100/A", () => {
-    expect(computeHealthScore([], null)).toEqual({
+    expect(computeHealthScore([], clean)).toEqual({
       score: 100,
       grade: "A",
       outdatedCount: 0,
@@ -67,6 +69,20 @@ describe("computeHealthScore", () => {
       criticalCount: 0,
       majorOutdated: 0,
       details: [],
+      auditStatus: "ok",
+    });
+  });
+
+  it("gives no score and no grade when the audit result is missing (regression: it was 100/A)", () => {
+    expect(computeHealthScore([{ current: "1.0.0", latest: "2.0.0" }], null)).toEqual({
+      score: null,
+      grade: "unknown",
+      outdatedCount: 1,
+      vulnCount: null,
+      criticalCount: null,
+      majorOutdated: 1,
+      details: ["-4 pts: 1 package behind a major version"],
+      auditStatus: "unknown",
     });
   });
 
@@ -89,7 +105,7 @@ describe("computeHealthScore", () => {
   });
 
   it("does not treat unparseable versions as major gaps", () => {
-    const r = computeHealthScore([{ current: "git", latest: "2.0.0" }], null);
+    const r = computeHealthScore([{ current: "git", latest: "2.0.0" }], clean);
     expect(r.majorOutdated).toBe(0);
     expect(r.score).toBe(100);
   });

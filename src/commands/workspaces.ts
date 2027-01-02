@@ -10,8 +10,15 @@ import {
   type MonorepoInfo,
 } from "../lib/monorepo.js";
 import { getOutdatedPackages, resolvePackageManager, type OutdatedPackage } from "../lib/package-manager.js";
-import { computeHealthScore, gradeFor, summarizeVulnerabilityCounts, type HealthScore } from "../lib/health-score.js";
+import {
+  computeHealthScore,
+  gradeFor,
+  summarizeVulnerabilityCounts,
+  type HealthGrade,
+  type HealthScore,
+} from "../lib/health-score.js";
 import { writeJson, writeJsonError } from "../lib/json-output.js";
+import { auditUnknownReason } from "../lib/vulnerability-audit.js";
 
 export function workspacesCommand(): Command {
   return new Command("workspaces")
@@ -215,11 +222,13 @@ export type WorkspacesScoreReport = {
   workspaces: Array<{
     name: string;
     path: string;
-    status: "scored" | "skipped" | "error";
+    /** "unknown": the vulnerability audit did not finish, so there is no grade (the reason is in `error`). */
+    status: "scored" | "unknown" | "skipped" | "error";
     score: HealthScore | null;
     error: string | null;
   }>;
-  average: { score: number; grade: HealthScore["grade"]; scoredCount: number } | null;
+  /** Over the scored workspaces only; compare `scoredCount` with `monorepo.workspaceCount`. */
+  average: { score: number; grade: HealthGrade; scoredCount: number } | null;
 };
 
 export async function runWorkspacesScore(cwd: string, json = false): Promise<void> {
@@ -257,6 +266,12 @@ export async function runWorkspacesScore(cwd: string, json = false): Promise<voi
       }
 
       const result = computeHealthScore(data.outdated, summarizeVulnerabilityCounts(data.vulnerabilities));
+      if (result.score === null) {
+        const reason = auditUnknownReason(data.auditError);
+        spinner.warn(`  ${ws.name} - grade unknown (${reason})`);
+        report.workspaces.push({ name: ws.name, path: ws.path, status: "unknown", score: result, error: reason });
+        continue;
+      }
       report.workspaces.push({ name: ws.name, path: ws.path, status: "scored", score: result, error: null });
       totalScore += result.score;
       scoredCount++;
@@ -299,7 +314,14 @@ export async function runWorkspacesScore(cwd: string, json = false): Promise<voi
   if (report.average) {
     const colorFn = gradeColor(report.average.grade);
     console.log("");
-    console.log(`  ${chalk.bold("Fleet average:")} ${colorFn(`${report.average.grade} ${report.average.score}/100`)}`);
+    const total = monorepo.workspaces.length;
+    const partial = scoredCount < total ? chalk.yellow(`  (${scoredCount} of ${total} workspaces scored)`) : "";
+    console.log(
+      `  ${chalk.bold("Fleet average:")} ${colorFn(`${report.average.grade} ${report.average.score}/100`)}${partial}`
+    );
+  } else {
+    console.log("");
+    console.log(`  ${chalk.bold("Fleet average:")} ${chalk.yellow("unknown")}  (no workspace could be scored)`);
   }
   console.log("");
 }

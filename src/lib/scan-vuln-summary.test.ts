@@ -29,7 +29,7 @@ describe("getVulnerabilitySummaryForDirectory (feeds Slack/Discord/webhook notif
       vulnerabilityCount: 2,
       criticalCount: 1,
     });
-    expect(runCommand).toHaveBeenCalledWith("npm", ["audit", "--json"], "/tmp/x", [0, 1, 2]);
+    expect(runCommand).toHaveBeenCalledWith("npm", ["audit", "--json"], "/tmp/x", [0, 1, 2], { timeoutMs: 300_000 });
   });
 
   it("sums yarn auditSummary severities (no total key)", async () => {
@@ -76,11 +76,12 @@ describe("getVulnerabilitySummaryForDirectory (feeds Slack/Discord/webhook notif
     });
   });
 
-  it("returns zeros when the audit command fails", async () => {
+  it("returns unknown (null), not zeros, when the audit command fails", async () => {
     vi.mocked(runCommand).mockRejectedValueOnce(new Error("boom"));
     await expect(getVulnerabilitySummaryForDirectory("/tmp/x", "npm")).resolves.toEqual({
-      vulnerabilityCount: 0,
-      criticalCount: 0,
+      vulnerabilityCount: null,
+      criticalCount: null,
+      auditError: { code: "AUDIT_FAILED", message: "boom" },
     });
   });
 });

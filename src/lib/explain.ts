@@ -16,6 +16,8 @@ import {
 import { detectEcosystem } from "./ecosystem.js";
 import { fetchWithRetry, fetchWithTimeout } from "./http.js";
 import { findDeclaredPythonVersion } from "./python-manifest.js";
+import { resolvePackageManager } from "./package-manager.js";
+import { auditDependencies, type AuditStatus } from "./vulnerability-audit.js";
 
 export const RUST_UNSUPPORTED_MESSAGE =
   "Rust (Cargo.toml) is currently supported for 'upshift scan' only; Cargo upgrade/explain is not yet implemented.";
@@ -38,7 +40,10 @@ export type RiskLevel = "low" | "medium" | "high";
 export type RiskAssessment = {
   level: RiskLevel;
   majorDelta: number;
+  /** false also when the audit did not finish: check `auditStatus`. */
   hasVulnerabilities: boolean;
+  /** Whether `hasVulnerabilities` is a real answer. Absent for ecosystems without an audit. */
+  auditStatus?: AuditStatus;
   weeklyDownloads: number;
   reasons: string[];
 };
@@ -660,42 +665,30 @@ async function getWeeklyDownloads(packageName: string): Promise<number | null> {
   }
 }
 
-export type AuditMemo = Map<string, Promise<Set<string>>>;
+/** Vulnerable package names per directory; null when the audit did not finish. */
+export type AuditMemo = Map<string, Promise<Set<string> | null>>;
 
 export function createAuditMemo(): AuditMemo {
   return new Map();
 }
 
-async function getAuditVulnerablePackages(cwd: string, auditCache?: AuditMemo): Promise<Set<string>> {
+async function getAuditVulnerablePackages(cwd: string, auditCache?: AuditMemo): Promise<Set<string> | null> {
   const key = path.resolve(cwd);
   const cached = auditCache?.get(key);
   if (cached) return cached;
 
-  const task = (async (): Promise<Set<string>> => {
+  const task = (async (): Promise<Set<string> | null> => {
     try {
-      const result = await runCommand("npm", ["audit", "--json", "--package-lock-only"], cwd, [0, 1]);
-      if (!result.stdout.trim()) return new Set();
-      const audit = JSON.parse(result.stdout) as {
-        vulnerabilities?: Record<string, unknown>;
-      };
-      return new Set(Object.keys(audit.vulnerabilities ?? {}));
+      // The project's own package manager: `npm audit` has no lockfile to read in a pnpm or yarn project.
+      const { items } = await auditDependencies(resolvePackageManager(cwd).pm, cwd, { lockfileOnly: true });
+      return new Set(items.map((item) => item.name));
     } catch {
-      return new Set();
+      return null;
     }
   })();
 
   auditCache?.set(key, task);
   return task;
-}
-
-async function hasKnownVulnerabilities(
-  cwd: string,
-  packageName: string,
-  _version: string,
-  auditCache?: AuditMemo
-): Promise<boolean> {
-  const vulns = await getAuditVulnerablePackages(cwd, auditCache);
-  return vulns.has(packageName);
 }
 
 export async function assessRisk(
@@ -707,7 +700,8 @@ export async function assessRisk(
 ): Promise<RiskAssessment> {
   const majorDelta = getMajorDelta(fromVersion, toVersion);
   const downloads = await getWeeklyDownloads(packageName);
-  const hasVulns = await hasKnownVulnerabilities(cwd, packageName, toVersion, opts?.auditCache);
+  const vulnerable = await getAuditVulnerablePackages(cwd, opts?.auditCache);
+  const hasVulns = vulnerable?.has(packageName) ?? false;
 
   const reasons: string[] = [];
   let level: RiskLevel = "low";
@@ -723,6 +717,8 @@ export async function assessRisk(
   if (hasVulns) {
     level = "high";
     reasons.push("Known vulnerabilities in current version");
+  } else if (!vulnerable) {
+    reasons.push("Vulnerabilities in current version unknown (the audit did not finish)");
   }
 
   // An unknown download count (flaky network) is not "low popularity": it must not raise the risk.
@@ -740,7 +736,14 @@ export async function assessRisk(
   }
 
   // `weeklyDownloads` stays a number in the output (0 = unknown) for compatibility.
-  return { level, majorDelta, hasVulnerabilities: hasVulns, weeklyDownloads: downloads ?? 0, reasons };
+  return {
+    level,
+    majorDelta,
+    hasVulnerabilities: hasVulns,
+    auditStatus: vulnerable ? "ok" : "unknown",
+    weeklyDownloads: downloads ?? 0,
+    reasons,
+  };
 }
 
 export async function fetchChangelog(packageName: string, repository?: string): Promise<string | null> {

@@ -9,6 +9,7 @@ import { fetchWithTimeout } from "./http.js";
 import { runScanForSuggest } from "./scan.js";
 import { assessRisk, type AuditMemo } from "./explain.js";
 import { formatExcluded, partitionExcluded, resolveExcludePatterns } from "./exclude.js";
+import { auditMemoFromScan, auditStatusJson, auditUnknownReason } from "./vulnerability-audit.js";
 import { isTelemetryEnabled } from "./telemetry.js";
 import { getUpgradeType, isDowngrade } from "./version-bump-kind.js";
 
@@ -123,14 +124,16 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
     upgrades.map((entry) => ({ ...entry, upgradeType: getUpgradeType(entry.current, entry.latest) }))
   ).slice(0, Math.max(MIN_ASSESSED, limit));
 
-  const auditCache: AuditMemo = new Map();
+  const auditCache: AuditMemo = auditMemoFromScan(options.cwd, scanResult);
   const assessed: Suggestion[] = [];
   for (const entry of candidates) {
     const { upgradeType } = entry;
     const risk = await assessRisk(options.cwd, entry.name, entry.current, entry.latest, { auditCache });
     let reason = "";
     if (risk.level === "low" && (upgradeType === "patch" || upgradeType === "minor")) {
-      reason = "Low risk, safe to upgrade";
+      reason = scanResult.auditError
+        ? "Low risk, but vulnerabilities in the current version are unknown"
+        : "Low risk, safe to upgrade";
     } else if (risk.level === "medium" && upgradeType === "minor") {
       reason = "Minor bump, moderate risk - review changelog";
     } else if (risk.level === "high") {
@@ -153,7 +156,16 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
 
   if (options.json) {
     process.stdout.write(
-      JSON.stringify({ packageManager: scanResult.packageManager, suggestions: top, ...excludedJson }, null, 2) + "\n"
+      JSON.stringify(
+        {
+          packageManager: scanResult.packageManager,
+          suggestions: top,
+          ...excludedJson,
+          ...(scanResult.auditError ? auditStatusJson(scanResult) : {}),
+        },
+        null,
+        2
+      ) + "\n"
     );
     return;
   }
@@ -183,6 +195,13 @@ export async function runSuggest(options: SuggestOptions): Promise<void> {
         )
       );
     }
+  }
+  if (scanResult.auditError) {
+    process.stdout.write(
+      chalk.yellow(
+        `\nVulnerabilities are unknown, so they are not part of these risks: ${auditUnknownReason(scanResult.auditError)}\n`
+      )
+    );
   }
   if (excluded.length) process.stdout.write(chalk.gray(`\n${formatExcluded(excluded)}\n`));
   process.stdout.write(

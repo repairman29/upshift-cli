@@ -4,6 +4,7 @@ import { isMajorBump } from "../lib/version-bump-kind.js";
 import ora from "ora";
 import { runScanForSuggest, type VulnerabilitySummary } from "../lib/scan.js";
 import { summarizeVulnerabilityCounts } from "../lib/health-score.js";
+import { auditUnknownReason } from "../lib/vulnerability-audit.js";
 import "../lib/color.js";
 
 export const BADGE_STYLES = ["flat", "flat-square", "for-the-badge", "plastic", "social"] as const;
@@ -28,13 +29,20 @@ export function escapeHtmlAttr(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-export function buildBadge(opts: { label: string; style: string; score: number; grade: string; color: string }): {
+export function buildBadge(opts: {
+  label: string;
+  style: string;
+  /** null: the vulnerability audit did not finish, so the badge reads "unknown". */
+  score: number | null;
+  grade: string;
+  color: string;
+}): {
   url: string;
   markdown: string;
   html: string;
 } {
   const label = shieldsEscape(opts.label);
-  const message = shieldsEscape(`${opts.score}/100 ${opts.grade}`);
+  const message = shieldsEscape(opts.score === null ? opts.grade : `${opts.score}/100 ${opts.grade}`);
   const url = `https://img.shields.io/badge/${label}-${message}-${opts.color}?style=${encodeURIComponent(opts.style)}`;
   return {
     url,
@@ -85,7 +93,14 @@ export function badgeCommand(): Command {
         console.log(chalk.cyan("  HTML:"));
         console.log(`  ${html}`);
         console.log("");
-        console.log(chalk.gray(`  Score: ${score}/100 · Grade: ${grade} · ${data.outdated.length} outdated`));
+        if (score === null) {
+          console.log(chalk.gray(`  Grade: unknown · ${data.outdated.length} outdated`));
+          console.error(
+            chalk.yellow(`  No score: vulnerabilities are unknown (${auditUnknownReason(data.auditError)})`)
+          );
+        } else {
+          console.log(chalk.gray(`  Score: ${score}/100 · Grade: ${grade} · ${data.outdated.length} outdated`));
+        }
         console.log("");
         console.log(chalk.gray("  Tip: run this in CI and commit the badge URL to keep it current."));
         console.log(chalk.gray("  Example: upshift badge >> .upshift-badge && git commit -am 'chore: update badge'"));
@@ -102,23 +117,27 @@ export function badgeCommand(): Command {
  * Total and critical vulnerability counts from a scan's {@link VulnerabilitySummary}.
  * Thin wrapper over the shared {@link summarizeVulnerabilityCounts} (severity buckets only, so
  * npm's `total` key is never double-counted; junk values ignored; `items` fallback).
+ * null when there is no audit result.
  */
 export function badgeVulnCounts(vulns: VulnerabilitySummary | null | undefined): {
   total: number;
   critical: number;
-} {
-  const { vulnerabilityCount, criticalCount } = summarizeVulnerabilityCounts(vulns);
-  return { total: vulnerabilityCount, critical: criticalCount };
+} | null {
+  const totals = summarizeVulnerabilityCounts(vulns);
+  return totals && { total: totals.vulnerabilityCount, critical: totals.criticalCount };
 }
 
 export function computeBadgeScore(
   outdated: Array<{ current: string; latest: string }>,
   vulns: VulnerabilitySummary | null | undefined
-): { score: number; grade: string; color: string } {
+): { score: number | null; grade: string; color: string } {
+  const counts = badgeVulnCounts(vulns);
+  if (!counts) return { score: null, grade: "unknown", color: "lightgrey" };
+
   let score = 100;
   // Previously this read `totalCount`/`criticalCount`, which VulnerabilitySummary does not have,
   // so vulnerabilities never affected the badge.
-  const { total: vulnCount, critical: criticalCount } = badgeVulnCounts(vulns);
+  const { total: vulnCount, critical: criticalCount } = counts;
 
   let majorOutdated = 0;
   for (const pkg of outdated) {
