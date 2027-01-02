@@ -1,6 +1,6 @@
 {
   "name": "upshift-cli",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Test-gated dependency upgrades with byte-exact rollback and optional BYOK/local AI.",
   "type": "module",
   "bin": {
@@ -46,8 +46,9 @@
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
     "audit:tarball": "node scripts/audit-tarball.mjs",
+    "audit:source": "node scripts/audit-source.mjs",
     "prepack": "npm run audit:tarball",
-    "prepublishOnly": "node scripts/publish-guard.mjs && npm run build"
+    "prepublishOnly": "node scripts/publish-guard.mjs && npm run audit:source && npm run build"
   },
   "lint-staged": {
     "src/**/*.ts": [

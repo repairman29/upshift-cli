@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "benchmark": "upshift replay lab",
   "scope": "npm only; stub packages modelled on documented breaking changes, not the real packages",
-  "cliVersion": "0.6.1",
+  "cliVersion": "0.7.0",
   "fixturesSha256": "320e345a3fff34eaca6a32f3b215ef77327fa1be870a5b102f2df8e9e7fe6ffa",
   "environment": {
-    "node": "26.5.0",
-    "npm": "11.17.0",
-    "platform": "darwin"
+    "node": "20.20.2",
+    "npm": "10.8.2",
+    "platform": "linux"
   },
   "pass": true,
   "casesRun": {

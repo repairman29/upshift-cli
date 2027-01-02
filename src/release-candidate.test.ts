@@ -7,7 +7,7 @@ import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
@@ -119,6 +119,87 @@ describe("tarball audit", () => {
   it("runs on every `npm pack` and `npm publish`", () => {
     expect(pkg.scripts.prepack).toBe("npm run audit:tarball");
     expect(pkg.scripts["audit:tarball"]).toBe("node scripts/audit-tarball.mjs");
+  });
+});
+
+describe("source audit", () => {
+  let repo: string;
+  // Assembled at runtime so the repo itself holds no secret-shaped literals.
+  const fakeKey = ["sk", "-proj-", "b2".repeat(20)].join("");
+  const git = (...args: string[]) => {
+    const identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+    const r = spawnSync("git", ["-C", repo, ...identity, ...args], { encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+  };
+  const commit = (file: string, text: string, message = "change") => {
+    writeFileSync(join(repo, file), text);
+    git("add", "-A");
+    git("commit", "-q", "-m", message);
+  };
+  const audit = (...args: string[]) => node(["scripts/audit-source.mjs", "--repo", repo, ...args]);
+
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "upshift-source-audit-"));
+    git("init", "-q");
+    commit("a.txt", "clean\n");
+  });
+  afterEach(() => rmSync(repo, { recursive: true, force: true }));
+
+  it("passes a clean repository and says what it covered", () => {
+    const r = audit("--full-history");
+    expect(r.out).toContain("OK, 1 tracked files, 1 commits");
+    expect(r.code).toBe(0);
+  });
+
+  it("finds a key in a tracked file without printing it", () => {
+    commit("a.txt", `ok\nkey=${fakeKey}\n`);
+    const r = audit("--no-history");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("a.txt:2: ai-api-key");
+    expect(r.out).not.toContain(fakeKey);
+  });
+
+  it("finds a key that was deleted again, also behind a bare carriage return", () => {
+    commit("a.txt", `progress\r${fakeKey}\n`);
+    commit("a.txt", "clean\n");
+    expect(audit("--no-history").code).toBe(0);
+    const r = audit();
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/[0-9a-f]{7,} a\.txt: ai-api-key/);
+    expect(r.out).not.toContain(fakeKey);
+  });
+
+  it("finds keys in commit messages and on other branches", () => {
+    git("switch", "-q", "-c", "side");
+    commit("b.txt", "b\n", `subject\n\nused ${fakeKey}`);
+    git("switch", "-q", "-");
+    const r = audit();
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("commit message: ai-api-key");
+  });
+
+  it("does not let an allowed made-up value hide a real one on the same line", () => {
+    const allowed = ["/ho", "me/user/project"].join("");
+    commit("a.txt", `${allowed}\n`);
+    expect(audit().code).toBe(0);
+    commit("a.txt", `${allowed} ${["/ho", "me/someone/app"].join("")}\n`);
+    expect(audit().code).toBe(1);
+  });
+
+  it("does not pass a shallow clone off as the full history", () => {
+    commit("a.txt", "two\n");
+    const shallow = join(repo, "shallow");
+    git("clone", "-q", "--depth", "1", pathToFileURL(repo).href, shallow);
+    const run = (...args: string[]) => node(["scripts/audit-source.mjs", "--repo", shallow, ...args]);
+    expect(run("--full-history").code).toBe(1);
+    expect(run().out).toContain("older commits NOT checked");
+  });
+
+  it("this repository's tracked files are clean, and publishing checks them", () => {
+    const r = node(["scripts/audit-source.mjs", "--no-history"]);
+    expect(r.out).toContain("source audit: OK");
+    expect(r.code).toBe(0);
+    expect(pkg.scripts.prepublishOnly).toContain("npm run audit:source");
   });
 });
 
