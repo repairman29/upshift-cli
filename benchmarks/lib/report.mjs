@@ -193,24 +193,32 @@ export function renderResults({ meta, discovery, upgrade }) {
     const cell = (runs, phase, key) => same(runs, (r) => r[phase].score[key].length);
     p(
       table(
-        ["Tool", "Correct, fresh clone", "Correct, after npm ci", "Wrong target", "False alarm"],
+        [
+          "Tool",
+          "Correct, fresh clone",
+          "Correct, after npm ci",
+          "Wrong target, fresh / after",
+          "False alarms, fresh / after",
+        ],
         scored.map(([tool, { runs }]) => [
           LABEL[tool],
           `${cell(runs, "cold", "correct")} of ${total}`,
           `${cell(runs, "installed", "correct")} of ${total}`,
-          cell(runs, "cold", "wrongTarget"),
-          cell(runs, "cold", "falsePositive"),
+          `${cell(runs, "cold", "wrongTarget")} / ${cell(runs, "installed", "wrongTarget")}`,
+          `${cell(runs, "cold", "falsePositive")} / ${cell(runs, "installed", "falsePositive")}`,
         ])
       )
     );
     const notes = [];
-    for (const [tool, { runs }] of scored) {
+    for (const [tool, { runs }] of scored.filter(([tool]) => !tool.startsWith("npm "))) {
       const [fresh, after] = [runs[0].cold.score, runs[0].installed.score];
-      if (fresh.missed.length) notes.push(`- ${LABEL[tool]} missed ${list(fresh.missed)} in the fresh clone.`);
-      if (after.missed.length) notes.push(`- ${LABEL[tool]} missed ${list(after.missed)} after npm ci.`);
+      const both = fresh.missed.length > 0 && list(fresh.missed) === list(after.missed);
+      if (both) notes.push(`- ${LABEL[tool]} missed ${list(fresh.missed)}, before and after npm ci.`);
+      if (!both && fresh.missed.length) notes.push(`- ${LABEL[tool]} missed ${list(fresh.missed)} in the fresh clone.`);
+      if (!both && after.missed.length) notes.push(`- ${LABEL[tool]} missed ${list(after.missed)} after npm ci.`);
       const alarms = [...new Set([...fresh.falsePositive, ...after.falsePositive])];
       if (alarms.length)
-        notes.push(`- ${LABEL[tool]} reported ${list(alarms)}, which is not the name of a dependency that is behind.`);
+        notes.push(`- ${LABEL[tool]} reported ${list(alarms)}: not the name of a dependency that is behind.`);
       const n = fresh.rangeOnly.length;
       if (n) {
         notes.push(

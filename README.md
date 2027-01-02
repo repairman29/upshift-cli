@@ -25,6 +25,8 @@ Upshift complements existing dependency tools rather than replacing repository-w
 | **`taze` / `npm-check-updates`** | Fast interactive manifest range rewriting | Runs your test suite per package, catches npm peer-range violations before tests run, restores `package.json` and lockfiles byte for byte on failure, and distinguishes `passed` from `unverified` |
 | **Raw LLM chat** | General migration Q&A | Fetches the package's real release notes between your `from` and `to` versions, runs AST codemods (`ts-morph`) before regex/literal edits in one in-memory buffer, and supports `--rollback-on-fail` |
 
+`npm-check-updates` can also test upgrades one by one (`ncu --doctor`). [benchmarks/RESULTS.md](benchmarks/RESULTS.md) measures the three tools on the same projects from a cold start, including where Upshift is slower or worse.
+
 ## Ecosystem support
 
 - **Deepest path (Node.js):** npm, Yarn Classic, Yarn Berry (2+), pnpm, and Bun for `scan`, `plan`, `suggest`, `debt`, `upgrade`, `upgrade --isolate`, `rollback`, `explain`, `fix`, and [migration templates](migrations/README.md).
