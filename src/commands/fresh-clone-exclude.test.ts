@@ -165,6 +165,42 @@ describe("#58 fresh clone (lockfile, no node_modules)", () => {
   });
 });
 
+describe("#84 uninstalled peerDependencies (no lockfile, no node_modules)", () => {
+  function peerLibrary() {
+    writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "lib", version: "1.0.0", peerDependencies: { react: ">=18", vue: "^2.7.0", chalk: "*" } })
+    );
+    const outdated = {
+      react: { latest: "19.3.1", dependent: "lib" },
+      vue: { wanted: "2.7.16", latest: "3.5.0", dependent: "lib" },
+      chalk: { latest: "6.0.1", dependent: "lib" },
+    };
+    run.mockImplementation(async (_cmd, args) => ({
+      stdout: args[0] === "outdated" ? JSON.stringify(outdated) : "",
+      stderr: "",
+      exitCode: args[0] === "outdated" ? 1 : 0,
+    }));
+  }
+  const versions = (list: Array<{ name: string; current: unknown }>) => list.map((e) => [e.name, e.current]);
+  const expected = [
+    ["react", "18.0.0"],
+    ["vue", "2.7.16"],
+  ];
+
+  it("scan --json reports a real current version", async () => {
+    peerLibrary();
+    expect(await cli(scanCommand(), ["--json"])).toBe(0);
+    expect(versions(json().outdated)).toEqual(expected);
+  });
+
+  it("debt --json reports a real current version", async () => {
+    peerLibrary();
+    expect(await cli(debtCommand(), ["--json"])).toBe(0);
+    expect(versions(json().entries)).toEqual(expected);
+  });
+});
+
 describe("#59 exclusion on scan and plan", () => {
   it("scan --exclude (repeatable, comma-separated, globs) removes packages and lists them", async () => {
     freshClone("pnpm");

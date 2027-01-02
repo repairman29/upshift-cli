@@ -2,6 +2,13 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **`upgrade <pkg>` without `--to` installs the version it announces.** The resolved `latest` is now passed to the package manager, so `"resend": "^4.0.0"` moves to `^6.51.3` as the plan and major-bump warning say, instead of stopping at `^4.8.0`. Prereleases newer than `latest` and workspace, alias, git or file references are left as declared. (#83)
+- **`scan --json` and `debt --json` no longer report an empty `current` for uninstalled peer dependencies.** `peerDependencies` ranges are read when there is no lockfile or `node_modules` (`>=18` gives `18.0.0`), and peers with no usable version are skipped. Dist-tag ranges such as `"latest"` resolve too. (#84)
+
 ## 0.6.0 (2027-01-01)
 
 Upshift 0.6.0 ships as a 100% free Apache-2.0 open-source CLI (BYOK and local AI only, telemetry off by default) and makes unattended upgrades safe to schedule across cold CI clones, pnpm and Yarn 2+ monorepos, and Windows, macOS, and Linux.
