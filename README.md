@@ -184,8 +184,9 @@ upshift pr-description --from-report upshift-report.json --output pr-body.md
 ```
 
 - `--isolate` installs and tests **one package at a time** (npm, yarn, pnpm, bun) and reverts only the packages whose install, peer check, or tests fail. Without `--isolate`, a test failure rolls back the entire batch.
+- **Packages that only work together are one unit in `--isolate`.** When the `peerDependencies` of two packages each need the other's new version (`react` and `react-dom`), or they belong to a family released in step (`react`, `react-dom`, `react-test-renderer` and their `@types`; `vue` and its compiler; `prisma` and `@prisma/client`; `next` and `eslint-config-next`), Upshift installs them with one command, tests them once, and keeps or reverts all of them. The plan and `--dry-run` list these units. If only one side needs the other, both stay separate and the needed one goes first.
 - Upgrades preserve how each dependency is declared: exact pins stay exact, `~` stays `~`, and `devDependencies` stay in `devDependencies`.
-- `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (with `stage`: `"install" | "peer" | "test" | "skipped"` and `reason`), `tests`, `verification` (`"passed" | "failed" | "unverified" | null`), and `rolledBack`.
+- `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (with `stage`: `"install" | "peer" | "test" | "skipped"` and `reason`), `tests`, `verification` (`"passed" | "failed" | "unverified" | null`), and `rolledBack`. A package upgraded as part of a unit has a `group` with the names of all its members.
 - **Exit codes:** `0` when every planned upgrade landed, nothing was outdated, or all candidates were excluded. `1` when any upgrade failed, tests failed, confirmation was refused in non-TTY without `--yes`, or the outdated check itself failed. With `--isolate`, exit `1` still leaves passing upgrades applied on disk so your workflow can open a PR from the report.
 
 ### Weekly upgrade PR with GitHub Actions
@@ -269,15 +270,16 @@ upshift debt --exclude typescript
 
 `scan`, `debt`, `plan`, `suggest`, and batch `upgrade` work on fresh checkouts before `node_modules` exists by reading locked versions from `package-lock.json`, `pnpm-lock.yaml` (including `catalog:`), `yarn.lock` (v1 and Berry), or `bun.lock`, marking resolved entries with `currentSource: "lockfile"`.
 
+- **npm devDependencies:** `npm outdated` leaves out devDependencies that are not installed. Upshift asks npm about those separately, with the project's own `.npmrc`, so a fresh clone and an `--omit=dev` install report the same packages as after `npm ci`.
 - **Yarn 2+ (Berry):** Because Yarn Berry has no `yarn outdated`, Upshift compares declared ranges against `npmRegistryServer` from `.yarnrc.yml` (default `registry.npmjs.org`) and resolves current versions from `yarn.lock`.
 - **npm workspaces:** Before `npm install`, `npm outdated` returns `{}`. Upshift detects uninstalled workspaces, queries your configured registry (`npm_config_registry` or `.npmrc`), fills current versions from the root `package-lock.json`, and skips linked sibling workspace packages.
 - **Loud failures on broken manifests:** Invalid `package.json` (`INVALID_PACKAGE_JSON`), invalid `pnpm-workspace.yaml` (`INVALID_MONOREPO_CONFIG`), and unreachable registries (`OUTDATED_FAILED`) exit `1` rather than pretending dependencies are up to date.
 
 ## When the vulnerability audit fails
 
-`scan`, `radar`, `badge`, `audit`, `plan`, `suggest`, `pr-description`, `notify` and `workspaces --score` read vulnerabilities from `npm audit`, `pnpm audit` or `yarn audit` (v1). If that audit errors, times out, or prints something that is not an audit report, the result is **unknown**, never zero:
+`scan`, `radar`, `badge`, `audit`, `plan`, `suggest`, `pr-description`, `notify` and `workspaces --score` read vulnerabilities from `npm audit`, `pnpm audit` or `yarn audit` (v1), and `scan` reads `cargo audit` for Rust projects. If that audit errors, times out, or prints something that is not an audit report, the result is **unknown**, never zero:
 
-- **`scan --json`** sets `"vulnerabilities": null`, `"auditStatus": "unknown"` and `"auditError": { "code", "message" }`. A finished audit has `"auditStatus": "ok"`. The outdated list is still complete, and the exit code stays `0`.
+- **`scan --json`** sets `"vulnerabilities": null`, `"auditStatus": "unknown"` and `"auditError": { "code", "message" }`. A finished audit has `"auditStatus": "ok"`. The outdated list is still complete, and the exit code stays `0`. Rust projects get the same two fields, and `"cargoAudit": null` instead of an empty report.
 - **`radar`** gives no score: `"score": null`, `"grade": "unknown"`. It exits `1`, except for `AUDIT_UNSUPPORTED`. `badge` turns grey and reads `unknown`, and `workspaces --score` leaves that workspace out of the average.
 - **`audit`** exits `1` with the error.
 - **`plan` and `suggest`** keep working, stop calling a step safe, and add the same `auditStatus` and `auditError` fields to `--json`.
@@ -289,6 +291,7 @@ upshift debt --exclude typescript
 | `AUDIT_TIMEOUT` | No result within `UPSHIFT_AUDIT_TIMEOUT_MS` (default `300000`) |
 | `AUDIT_INVALID_OUTPUT` | Empty output, output that is not JSON, or JSON that is not an audit report |
 | `AUDIT_OFFLINE` | npm's `offline` setting is on: npm then skips the audit but prints an all-zero report |
+| `AUDIT_NOT_INSTALLED` | Rust only: `cargo audit` is not installed (`cargo install cargo-audit --locked` adds it) |
 | `AUDIT_UNSUPPORTED` | Upshift cannot read this package manager's audit yet (Bun, Yarn 2+) |
 
 ## `upshift plan --json` output

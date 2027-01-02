@@ -5,6 +5,7 @@ import os from "os";
 import { batchExitCode, lockfilePeerConflicts, runBatchUpgrade } from "./batch-upgrade.js";
 import { runCommand } from "./exec.js";
 import { clearConfigCache } from "./config.js";
+import { stubRegistry } from "./registry-fixtures.js";
 
 vi.mock("./exec.js", () => ({ runCommand: vi.fn() }));
 vi.mock("ora", () => {
@@ -56,6 +57,7 @@ describe("runBatchUpgrade --isolate: peer-dependency conflicts roll back cleanly
 
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), "upshift-peer-"));
+    stubRegistry({ "@stripe/stripe-js": "5.9.0", lodash: "4.17.21" });
     writeFileSync(pkgPath(), JSON.stringify(initialPkg, null, 2));
     writeFileSync(lockPath(), JSON.stringify(lockFor("5.2.0"), null, 2));
     mode = "eresolve";

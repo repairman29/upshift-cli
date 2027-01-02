@@ -135,10 +135,11 @@ runs:
         fi
 
         OUTDATED=$(jq '.outdated | length // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
-        # No audit result is not zero vulnerabilities. Reports with no auditStatus come from Python, Ruby,
-        # Go and Rust projects (Upshift runs no audit there) or from a CLI older than the field.
+        # No audit result is not zero vulnerabilities. Python, Ruby and Go reports have no auditStatus
+        # (Upshift runs no audit there), nor do reports from a CLI older than the field. Rust reports have
+        # one, but list RustSec advisories without severity counts, so there is nothing for fail-on to check.
         AUDIT_STATUS=$(jq -r 'if .vulnerabilities == null then "unknown" else (.auditStatus // "ok") end' /tmp/upshift-scan.json)
-        AUDIT_ERROR=$(jq -r 'if .auditStatus then (.auditError.code // "") elif .vulnerabilities == null then "AUDIT_UNSUPPORTED" else "" end' /tmp/upshift-scan.json | tr -cd 'A-Z_')
+        AUDIT_ERROR=$(jq -r 'if .ecosystem then "AUDIT_UNSUPPORTED" elif .auditStatus then (.auditError.code // "") elif .vulnerabilities == null then "AUDIT_UNSUPPORTED" else "" end' /tmp/upshift-scan.json | tr -cd 'A-Z_')
         VULNS=$(jq '.vulnerabilities.items | length // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
         CRITICAL=$(jq '.vulnerabilities.counts.critical // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
         HIGH=$(jq '.vulnerabilities.counts.high // 0' /tmp/upshift-scan.json 2>/dev/null || echo "0")
@@ -313,7 +314,7 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
       run: |
         # A gate that could not look must not pass. The exception is a project Upshift cannot audit at
-        # all (Bun, Yarn 2+, Python, Ruby, Go): failing every run there would only get the gate removed.
+        # all (Bun, Yarn 2+, Python, Ruby, Go, Rust): failing every run there would only get the gate removed.
         if [ "$AUDIT_STATUS" = "unknown" ] && [ "$FAIL_ON" != "none" ]; then
           if [ "$AUDIT_ERROR" = "AUDIT_UNSUPPORTED" ]; then
             echo "::warning::fail-on: ${FAIL_ON} was not checked: Upshift has no vulnerability audit for this project type yet."

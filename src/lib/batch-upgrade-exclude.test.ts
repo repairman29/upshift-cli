@@ -9,6 +9,7 @@ import path from "path";
 import { runBatchUpgrade } from "./batch-upgrade.js";
 import { runCommand } from "./exec.js";
 import { clearConfigCache } from "./config.js";
+import { stubRegistry } from "./registry-fixtures.js";
 
 vi.mock("./exec.js", () => ({ runCommand: vi.fn() }));
 vi.mock("ora", () => {
@@ -54,6 +55,7 @@ const installed = () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  stubRegistry(Object.fromEntries(Object.entries(outdated).map(([name, o]) => [name, o.latest])));
   clearConfigCache();
   dir = mkdtempSync(path.join(os.tmpdir(), "upshift-batch-exclude-"));
   writeFileSync(path.join(dir, "package.json"), JSON.stringify(initialPkg, null, 2));
