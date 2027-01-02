@@ -1,3 +1,4 @@
+import { parseGithubRepo } from "./github-repo.js";
 import chalk from "chalk";
 import ora from "ora";
 import { existsSync, readFileSync, readdirSync, Dirent } from "fs";
@@ -749,10 +750,10 @@ export async function fetchChangelog(packageName: string, repository?: string): 
   if (!repository) return null;
 
   // Extract GitHub owner/repo from repository URL
-  const match = repository.match(/github\.com[/:]([^/]+)\/([^/.]+)/);
+  const match = parseGithubRepo(repository);
   if (!match) return null;
 
-  const [, owner, repo] = match;
+  const { owner, repo } = match;
 
   // Try GitHub releases API first
   try {

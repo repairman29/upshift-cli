@@ -148,9 +148,9 @@ Run `upshift <command> --help` for full option details. `src/docs.test.ts` check
 | `upshift suggest` | Ranked low-risk upgrade candidates |
 | `upshift plan` | Safest-first multi-step upgrade plan (`patch -> minor -> major`) |
 | `upshift radar` | Compute local 0-100 dependency health score (grade A-F) |
-| `upshift sbom` | Export CycloneDX 1.4 or SPDX 2.3 Software Bill of Materials |
+| `upshift sbom` | Export CycloneDX 1.4 or SPDX 2.3 Software Bill of Materials for direct dependencies (installed or locked versions) |
 | `upshift badge` | Generate shields.io URL, Markdown, or standalone SVG health badge |
-| `upshift license` | Check dependency licenses against allow/deny policies |
+| `upshift license` | Check direct production dependency licenses against allow/deny policies (SPDX `AND`/`OR` expressions supported) |
 | `upshift debt` | Estimate upgrade effort and engineering cost across outdated packages |
 | `upshift changelog <package>` | Fetch GitHub release notes between two versions |
 | `upshift compare <package> <versionA> <versionB>` | Compare two package versions (size, downloads, deps, license) |

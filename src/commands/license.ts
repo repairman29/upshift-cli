@@ -4,6 +4,8 @@ import ora from "ora";
 import * as fs from "fs";
 import * as path from "path";
 import { writeJsonError } from "../lib/json-output.js";
+import { createPackageResolver } from "../lib/resolved-package.js";
+import { baseLicenseId, expressionSatisfies, licenseIdMatches } from "../lib/spdx.js";
 
 /** SPDX license identifiers considered permissive */
 const PERMISSIVE = new Set([
@@ -22,22 +24,17 @@ const PERMISSIVE = new Set([
 /** Permissive but require attribution notices */
 const NOTICE_REQUIRED = new Set(["Apache-2.0", "BSD-3-Clause", "BSD-2-Clause"]);
 
-/** Copyleft - require source disclosure if distributed */
-const COPYLEFT = new Set([
-  "GPL-2.0",
-  "GPL-2.0-only",
-  "GPL-2.0-or-later",
-  "GPL-3.0",
-  "GPL-3.0-only",
-  "GPL-3.0-or-later",
-  "AGPL-3.0",
-  "AGPL-3.0-only",
-  "LGPL-2.1",
-  "LGPL-3.0",
-  "MPL-2.0",
-  "EUPL-1.2",
-  "OSL-3.0",
-]);
+/** Copyleft - require source disclosure if distributed. Base IDs: -only / -or-later are stripped first. */
+const COPYLEFT = new Set(["GPL-2.0", "GPL-3.0", "AGPL-3.0", "LGPL-2.1", "LGPL-3.0", "MPL-2.0", "EUPL-1.2", "OSL-3.0"]);
+
+const isCopyleft = (id: string): boolean => COPYLEFT.has(baseLicenseId(id));
+
+/** The license a package.json declares: a string, `{ type }`, or an array of either. */
+function licenseText(field: unknown): string {
+  if (Array.isArray(field)) return field.map(licenseText).join(" OR ");
+  if (field && typeof field === "object") return licenseText((field as { type?: unknown }).type);
+  return typeof field === "string" && field.trim() ? field : "UNKNOWN";
+}
 
 interface LicenseEntry {
   name: string;
@@ -73,27 +70,20 @@ export function licenseCommand(): Command {
         const deps: Record<string, string> = { ...pkg.dependencies };
         const entries: LicenseEntry[] = [];
 
+        const resolvePackage = createPackageResolver(cwd);
         for (const [name, versionRange] of Object.entries(deps)) {
-          const instPath = path.join(cwd, "node_modules", name, "package.json");
-          let license = "UNKNOWN";
-          let version = String(versionRange).replace(/^[\^~>=<]/, "");
-          let repository: string | undefined;
+          const { version, manifest, lockedLicense } = resolvePackage(name, String(versionRange));
+          const license = licenseText(manifest ? manifest.license : lockedLicense);
+          const repo = manifest?.repository as { url?: string } | string | undefined;
+          const repository = typeof repo === "string" ? repo : repo?.url;
 
-          try {
-            const instPkg = JSON.parse(fs.readFileSync(instPath, "utf8"));
-            version = instPkg.version ?? version;
-            license = Array.isArray(instPkg.license)
-              ? instPkg.license.join(" OR ")
-              : (instPkg.license?.type ?? instPkg.license ?? "UNKNOWN");
-            repository = instPkg.repository?.url ?? instPkg.repository;
-          } catch {
-            // Not installed
-          }
-
-          const spdx = license.replace(/^\(/, "").replace(/\)$/, "").trim();
+          const spdx = license
+            .trim()
+            .replace(/^\(([^()]*)\)$/, "$1")
+            .trim();
           let category: LicenseEntry["licenseCategory"];
           if (!spdx || spdx === "UNKNOWN") category = "unknown";
-          else if (COPYLEFT.has(spdx)) category = "copyleft";
+          else if (isCopyleft(spdx)) category = "copyleft";
           else if (NOTICE_REQUIRED.has(spdx)) category = "notice-required";
           else if (PERMISSIVE.has(spdx)) category = "permissive";
           else category = "custom";
@@ -103,28 +93,15 @@ export function licenseCommand(): Command {
 
         spinner.stop();
 
-        const denySet = options.deny
-          ? new Set(options.deny.split(",").map((s: string) => s.trim()))
-          : new Set<string>();
-        const allowSet: Set<string> | null = options.allow
-          ? new Set(options.allow.split(",").map((s: string) => s.trim()))
-          : null;
+        const idSet = (list: string): Set<string> => new Set(list.split(",").map((s) => s.trim()));
+        const denySet = idSet(options.deny ?? "");
+        const allowSet = options.allow ? idSet(options.allow) : null;
 
-        const violations: LicenseEntry[] = [];
-        for (const e of entries) {
-          if (denySet.has(e.license)) {
-            violations.push(e);
-            continue;
-          }
-          if (options.copyleft && e.licenseCategory === "copyleft") {
-            violations.push(e);
-            continue;
-          }
-          if (allowSet && !allowSet.has(e.license)) {
-            violations.push(e);
-            continue;
-          }
-        }
+        const isPermitted = (id: string): boolean =>
+          !licenseIdMatches(id, denySet) &&
+          !(options.copyleft && isCopyleft(id)) &&
+          (!allowSet || licenseIdMatches(id, allowSet));
+        const violations = entries.filter((e) => !expressionSatisfies(e.license, isPermitted));
 
         const byCategory = {
           permissive: entries.filter((e) => e.licenseCategory === "permissive").length,
@@ -142,6 +119,12 @@ export function licenseCommand(): Command {
           entries,
         };
 
+        // An unknown license was not checked against --deny or --copyleft, so never call it clean.
+        const unknownWarning =
+          byCategory.unknown > 0
+            ? `⚠ ${byCategory.unknown} package${byCategory.unknown === 1 ? " has" : "s have"} no known license. Install dependencies and re-run to check ${byCategory.unknown === 1 ? "it" : "them"}.`
+            : null;
+
         if (options.output) {
           fs.writeFileSync(options.output, JSON.stringify(report, null, 2), "utf8");
           // In --json mode stdout is reserved for the JSON document.
@@ -152,6 +135,7 @@ export function licenseCommand(): Command {
 
         if (options.json) {
           process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+          if (unknownWarning) console.error(chalk.yellow(unknownWarning));
           if (violations.length > 0) process.exit(1);
           return;
         }
@@ -166,6 +150,11 @@ export function licenseCommand(): Command {
         console.log(`  ${chalk.gray(`Unknown:         ${byCategory.unknown}`)}`);
         if (byCategory.custom > 0) console.log(`  Custom/other:    ${byCategory.custom}`);
         console.log("");
+
+        if (unknownWarning) {
+          console.log(chalk.yellow(`  ${unknownWarning}`));
+          console.log("");
+        }
 
         if (violations.length > 0) {
           console.log(
@@ -188,7 +177,11 @@ export function licenseCommand(): Command {
           console.log("");
         }
 
-        console.log(chalk.green("  ✔ No license violations found."));
+        console.log(
+          unknownWarning
+            ? chalk.yellow("  No violations among packages with a known license.")
+            : chalk.green("  ✔ No license violations found.")
+        );
         console.log("");
         console.log(chalk.gray("  CI tip: upshift license --deny GPL-3.0,AGPL-3.0 --copyleft"));
         console.log("");
