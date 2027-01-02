@@ -136,6 +136,23 @@ function prepareTools() {
 
 const hasDocker = () => spawnSync("docker", ["info"], { stdio: "ignore", timeout: 20_000 }).status === 0;
 
+/**
+ * Start the registry where only this machine and its containers reach it, and say what containers call it.
+ * Docker on Linux: the bridge's own address, not one on the machine's network. Docker Desktop runs containers in a
+ * VM, so that address cannot be used here, and it forwards them to the host's loopback instead.
+ */
+async function startRegistryFor(mode, startRegistry, options) {
+  if (mode === "container") {
+    const host = sh("docker", ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"]);
+    try {
+      return { registry: await startRegistry({ ...options, host }), alias: host };
+    } catch (error) {
+      if (error.code !== "EADDRNOTAVAIL") throw error;
+    }
+  }
+  return { registry: await startRegistry({ ...options, host: "127.0.0.1" }), alias: "host-gateway" };
+}
+
 function exec(cmd, args, env) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -151,7 +168,7 @@ function exec(cmd, args, env) {
 }
 
 /** Run one job in a fresh container or directory. */
-async function runJob(mode, port, { kind, fixture, cmd, packages, recover }) {
+async function runJob(mode, { port, alias }, { kind, fixture, cmd, packages, recover }) {
   const place = (root, base) => {
     const resolve = (c) => c && (c[0] === "npm" ? c : ["node", `${base}/tools/${BIN[c[0]]}`, ...c.slice(1)]);
     const phases = cmd?.[1] === "audit" ? ["cold"] : ["cold", "warm", "installed"];
@@ -160,7 +177,7 @@ async function runJob(mode, port, { kind, fixture, cmd, packages, recover }) {
   };
   if (mode === "container") {
     const registry = `BENCH_REGISTRY=http://host.docker.internal:${port}/`;
-    const args = ["run", "--rm", "--add-host", "host.docker.internal:host-gateway", "-e", registry, IMAGE_TAG];
+    const args = ["run", "--rm", "--add-host", `host.docker.internal:${alias}`, "-e", registry, IMAGE_TAG];
     return exec(
       "docker",
       [...args, "node", "/bench/inner.mjs", JSON.stringify(place("/run-root", "/bench"))],
@@ -289,9 +306,10 @@ async function main() {
   const snapshot =
     existsSync(SNAPSHOT) && !opts.refresh ? readJson(SNAPSHOT) : { asOf: new Date().toISOString(), latest: {} };
   const latencyMs = Number(opts.latency);
-  const registry = await startRegistry({ cacheDir: path.join(CACHE, "registry"), ...snapshot, latencyMs });
+  const options = { cacheDir: path.join(CACHE, "registry"), ...snapshot, latencyMs };
+  const { registry, alias } = await startRegistryFor(mode, startRegistry, options);
   const job = async (spec) => {
-    const result = await runJob(mode, registry.port, spec);
+    const result = await runJob(mode, { port: registry.port, alias }, spec);
     if (result.error)
       throw new Error(`${spec.kind} ${spec.fixture} ${(spec.cmd ?? spec.packages).join(" ")}: ${result.error}`);
     return result;
