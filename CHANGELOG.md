@@ -6,6 +6,9 @@ All notable changes to `upshift-cli` are listed here. Versions follow [semver](h
 
 ### Fixed
 
+- **npm fresh clones report outdated devDependencies.** `npm outdated` leaves out devDependencies that are not installed, so before `npm ci` (or after `npm ci --omit=dev`) `scan`, `debt`, `plan`, `suggest`, `radar` and batch `upgrade` missed them: 7 of 25 outdated packages in one [benchmark](benchmarks/RESULTS.md) project, 20 of 43 in another. They are now looked up through npm with the project's own `.npmrc`. **A project can show more outdated packages, and a lower `radar` score, than before.**
+- **npm aliases keep their name and their package.** `"my-width": "npm:string-width@^4.2.3"` was listed as `my-width:string-width@^4.2.3`. Upgrading an alias by version now installs `my-width@npm:string-width@<version>`; before, where the alias was listed by its own name (Yarn 2+, uninstalled npm workspaces), batch `upgrade` asked for the unrelated registry package called `my-width`.
+- **An installed prerelease newer than `latest` is no longer listed as outdated** (`rxjs` `8.0.0-alpha.14` against `7.8.2`).
 - **A failed vulnerability audit is no longer reported as zero vulnerabilities and grade A.** When `npm audit`, `pnpm audit` or `yarn audit` errors, times out, or prints something that is not an audit report, `scan` now says `Vulnerabilities: unknown` with the reason, and `radar`, `badge` and `workspaces --score` give no score or grade. The same applies to `plan`, `suggest`, `pr-description`, `notify`, `interactive` and `audit`. See [When the vulnerability audit fails](README.md#when-the-vulnerability-audit-fails).
 - **yarn 1 projects with mixed severities are graded on their real counts.** `yarn audit` exits with a bitmask such as `28`, which was treated as a crash: `scan` failed and `radar` gave grade A.
 - **npm's `offline` setting is detected.** npm skips the audit when it is on but still prints an all-zero report.

@@ -339,7 +339,8 @@ export function fillMissingCurrent<T extends OutdatedLike>(
     if (fromLock) return { ...e, current: fromLock, currentSource: "lockfile" as const };
     // Without a lockfile a fresh install resolves the range to `wanted` ("ms": ">=1.0.0" installs
     // 2.1.3, not 1.0.0); the range floor is only a fallback when `wanted` is unusable.
-    const range = ranges.get(e.name);
+    // An alias ("npm:real@^1.2.3") is compared by the range inside it.
+    const range = ranges.get(e.name)?.replace(/^npm:(?:.+@)?/, "");
     const wanted = typeof e.wanted === "string" ? semver.valid(e.wanted.trim()) : null;
     const wantedFits = range && wanted && (semver.satisfies(wanted, range) || isDistTag(range));
     const fromRange = wantedFits ? wanted : range ? versionFromRange(range) : null;
@@ -358,7 +359,9 @@ export function formatCurrent(entry: { current?: string; currentSource?: Current
  * Fill missing `current` (see {@link fillMissingCurrent}), then drop entries that turn out not to
  * be outdated: without node_modules npm/pnpm list every uninstalled dependency, even one already
  * locked at `latest` ("ms: undefined -> 2.1.3 (latest 2.1.3)"), which inflated `debt` with
- * phantom patch work. Entries the package manager reported a `current` for are never dropped.
+ * phantom patch work. An entry the package manager reported a `current` for is dropped only when that is
+ * newer than `latest` and nothing newer fits the range (an installed prerelease): moving to `latest`
+ * would be a downgrade.
  * A peer-only dependency with no known version (`"react": "*"`, not installed) is dropped too: it is a
  * compatibility statement for the consuming app, not something this project is behind on.
  */
@@ -370,8 +373,10 @@ export function normalizeOutdated<T extends OutdatedLike>(
   const peerOnly = filled.some((e) => !hasCurrent(e.current)) ? readPeerOnlyNames(cwd) : null;
   return filled.filter((e) => {
     if (!hasCurrent(e.current)) return !peerOnly?.has(e.name);
-    if (!e.currentSource || !e.latest) return true;
-    const latest = semver.valid(e.latest);
-    return !(latest && semver.valid(e.current) && semver.gte(e.current, latest));
+    const latest = e.latest ? semver.valid(e.latest) : null;
+    if (!latest || !semver.valid(e.current)) return true;
+    if (e.currentSource) return semver.lt(e.current, latest);
+    const wanted = e.wanted ? semver.valid(e.wanted) : null;
+    return !(semver.gt(e.current, latest) && wanted && semver.lte(wanted, e.current));
   });
 }

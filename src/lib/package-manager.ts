@@ -206,6 +206,7 @@ export function getDeclaredDependency(cwd: string, packageName: string): Declare
  * an exact pin stays exact, a ~range stays ~, and a devDependency stays a devDependency.
  * (A plain `npm install x@1.2.3` would rewrite an exact pin "1.2.0" to "^1.2.3", and
  * `yarn add`/`pnpm add` without -D would move a devDependency into dependencies.)
+ * An alias stays an alias: `npm install my-lodash@4` would fetch whatever package is called "my-lodash".
  */
 export function getAddArgs(
   pm: PackageManager,
@@ -214,10 +215,16 @@ export function getAddArgs(
   declared?: DeclaredDependency | null,
   opts?: { ignoreScripts?: boolean }
 ): string[] {
-  const range = declared?.range.trim() ?? "";
+  // "npm:real@^1.2.3" is an alias, and so is "npm:real" outside Yarn. Yarn 2+ also writes plain ranges
+  // and tags that way: "npm:^1.2.3", "npm:latest".
+  const declaredSpec = declared?.range.trim() ?? "";
+  const aliasMatch = /^npm:((?:@[^/@]+\/)?[a-z_][^/@]*)(?:@(.*))?$/i.exec(declaredSpec);
+  const alias = aliasMatch && (aliasMatch[2] !== undefined || pm !== "yarn") ? aliasMatch : null;
+  const range = alias ? (alias[2] ?? "") : declaredSpec;
   const exact = /^=?v?\d+\.\d+\.\d+(?:[-+][\w.+-]*)?$/.test(range);
   const tilde = range.startsWith("~");
-  const spec = version ? `${packageName}@${tilde && /^\d/.test(version) ? "~" : ""}${version}` : packageName;
+  const target = alias ? `${packageName}@npm:${alias[1]}` : packageName;
+  const spec = version ? `${target}@${tilde && /^\d/.test(version) ? "~" : ""}${version}` : packageName;
 
   const args = pm === "npm" ? ["install", spec] : ["add", spec];
   const shortFlags = pm === "yarn" || pm === "bun";
