@@ -50,7 +50,7 @@ export function readDeclaredRanges(dir: string): Map<string, string> {
   return ranges;
 }
 
-function cleanVersion(v: unknown): string | null {
+export function cleanVersion(v: unknown): string | null {
   if (typeof v !== "string") return null;
   // pnpm appends peer suffixes: "18.3.1(react@18.3.1)" (v6+) or "18.2.0_react@18.2.0" (v5).
   // Neither "(" nor "_" can occur in a semver version, so cut there.

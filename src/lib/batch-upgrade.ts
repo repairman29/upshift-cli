@@ -27,7 +27,14 @@ import { groupCoupledUpgrades, type CandidatePeers } from "./coupled-upgrades.js
 import { createPeerReader } from "./npm-peers.js";
 import { readDeclaredRanges } from "./locked-versions.js";
 import { berryRegistry, isYarnBerry, registrySpec } from "./yarn-berry.js";
-import { findLockfilePeerConflicts, formatPeerConflict, type NpmLockfile } from "./rollback-peers.js";
+import {
+  findLockfilePeerConflicts,
+  findSplitWorkspacePeers,
+  formatPeerConflict,
+  type NpmLockfile,
+} from "./rollback-peers.js";
+import { readPnpmPeerConflicts } from "./pnpm-lock-peers.js";
+import { findWorkspaceRoot } from "./monorepo.js";
 import { runPythonUpgrade, createBackupPython, tryRollbackPython, getTestCommandPython } from "./upgrade-python.js";
 import { runRubyUpgrade, createBackupRuby, tryRollbackRuby, getTestCommandRuby } from "./upgrade-ruby.js";
 import { runGoUpgrade, createBackupGo, tryRollbackGo, getTestCommandGo } from "./upgrade-go.js";
@@ -137,7 +144,16 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
     const report = newReport(packageManager, options);
     spinner.text = `Using ${packageManager}...`;
 
-    const outdatedAll = await getOutdatedPackages(options.cwd, packageManager);
+    const outdatedAll = await getOutdatedPackages(options.cwd, packageManager, { ownOnly: true });
+    if (path.resolve(options.cwd) === path.resolve(lockRoot) && findWorkspaceRoot(options.cwd)?.workspaces.length) {
+      spinner.stop();
+      process.stdout.write(
+        chalk.gray(
+          "Workspace root: only its own dependencies are checked. Use --cwd <workspace> to upgrade a workspace package.\n"
+        )
+      );
+      spinner.start();
+    }
     if (outdatedAll.length === 0) {
       spinner.succeed("All dependencies are up to date!");
       return report;
@@ -295,9 +311,9 @@ async function readCandidatePeers(
  *
  * Peer-range conflicts (e.g. bumping `@stripe/stripe-js` past the range `@stripe/react-stripe-js`
  * peer-depends on) are caught twice: an install the package manager refuses (npm ERESOLVE, pnpm
- * ERR_PNPM_PEER_DEP_ISSUES) is recorded as stage "peer", and an install that *succeeds* but leaves
- * an npm lockfile with a new peer violation (legacy-peer-deps / --force in .npmrc) is reverted
- * before tests ever run, so the batch never ends with a lockfile `npm ci` would reject.
+ * ERR_PNPM_PEER_DEP_ISSUES) is recorded as stage "peer", and an install that *succeeds* but leaves an
+ * npm or pnpm lockfile with a new peer violation is reverted before tests ever run. That is pnpm's default,
+ * and npm's with legacy-peer-deps / --force or inside a workspace (see findSplitWorkspacePeers).
  *
  * If a restore itself fails the tree is in an unknown state, so the remaining packages are
  * reported as "skipped" instead of being tested on top of it.
@@ -424,15 +440,16 @@ export async function restoreSnapshot(
   }
 }
 
-const NPM_LOCKFILE_NAMES = new Set(["package-lock.json", "npm-shrinkwrap.json"]);
-
-/** Peer-range violations in the npm lockfile(s) among `files` (none for yarn/pnpm/bun or unreadable files). */
+/** Peer-range violations in the npm and pnpm lockfiles among `files` (none for yarn/bun or unreadable files). */
 export function lockfilePeerConflicts(files: string[]) {
   return files
-    .filter((f) => NPM_LOCKFILE_NAMES.has(path.basename(f)) && existsSync(f))
+    .filter((f) => existsSync(f))
     .flatMap((f) => {
       try {
-        return findLockfilePeerConflicts(JSON.parse(readFileSync(f, "utf8")) as NpmLockfile);
+        if (path.basename(f) === "pnpm-lock.yaml") return readPnpmPeerConflicts(f);
+        if (!["package-lock.json", "npm-shrinkwrap.json"].includes(path.basename(f))) return [];
+        const lock = JSON.parse(readFileSync(f, "utf8")) as NpmLockfile;
+        return [...findLockfilePeerConflicts(lock), ...findSplitWorkspacePeers(lock)];
       } catch {
         return [];
       }
@@ -638,6 +655,10 @@ export function failureReason(error: unknown): string {
     const line = lines.find((l) => /\b(ERESOLVE|ETARGET|E404|ENOTFOUND|ERR_PNPM|error)\b/i.test(l)) ?? lines[0];
     if (line) return truncate(line);
   }
+  // pnpm prints its errors on stdout.
+  const stdout = (error as { stdout?: unknown } | null)?.stdout;
+  const pnpmError = typeof stdout === "string" ? /^.*\bERR_PNPM_.*$/m.exec(stdout)?.[0].trim() : undefined;
+  if (pnpmError) return truncate(pnpmError);
   return truncate(error instanceof Error ? error.message : String(error));
 }
 

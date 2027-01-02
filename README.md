@@ -185,6 +185,7 @@ upshift pr-description --from-report upshift-report.json --output pr-body.md
 
 - `--isolate` installs and tests **one package at a time** (npm, yarn, pnpm, bun) and reverts only the packages whose install, peer check, or tests fail. Without `--isolate`, a test failure rolls back the entire batch.
 - **Packages that only work together are one unit in `--isolate`.** When the `peerDependencies` of two packages each need the other's new version (`react` and `react-dom`), or they belong to a family released in step (`react`, `react-dom`, `react-test-renderer` and their `@types`; `vue` and its compiler; `prisma` and `@prisma/client`; `next` and `eslint-config-next`), Upshift installs them with one command, tests them once, and keeps or reverts all of them. The plan and `--dry-run` list these units. If only one side needs the other, both stay separate and the needed one goes first.
+- **Peer conflicts are reverted even when the install exits `0`.** pnpm only warns about them, and npm installs a second copy inside a workspace package. Upshift compares peer ranges in `package-lock.json` and `pnpm-lock.yaml` before and after each upgrade, and honours pnpm's `peerDependencyRules`. Yarn and Bun are not covered: there, only your tests catch a peer mismatch that the install accepts.
 - Upgrades preserve how each dependency is declared: exact pins stay exact, `~` stays `~`, and `devDependencies` stay in `devDependencies`.
 - `--report <file>` writes JSON (`schemaVersion: 1`) with `planned`, `upgraded`, `failed` (with `stage`: `"install" | "peer" | "test" | "skipped"` and `reason`), `tests`, `verification` (`"passed" | "failed" | "unverified" | null`), and `rolledBack`. A package upgraded as part of a unit has a `group` with the names of all its members.
 - **Exit codes:** `0` when every planned upgrade landed, nothing was outdated, or all candidates were excluded. `1` when any upgrade failed, tests failed, confirmation was refused in non-TTY without `--yes`, or the outdated check itself failed. With `--isolate`, exit `1` still leaves passing upgrades applied on disk so your workflow can open a PR from the report.
@@ -240,7 +241,7 @@ jobs:
 
 **Yarn 2+ (Berry):** Run `corepack enable` before `setup-node`, set `cache: yarn`, run `yarn install --immutable`, and commit `yarn.lock`.
 
-**Monorepos:** Run one step per workspace with `--cwd packages/<name>`, or use a job matrix. A `.upshiftrc.json` at the workspace root applies automatically to any workspace package without its own config file.
+**Monorepos:** Run one step per workspace with `--cwd packages/<name>`, or use a job matrix. At the workspace root, batch `upgrade` only upgrades the root's own dependencies. A `.upshiftrc.json` at the workspace root applies automatically to any workspace package without its own config file.
 
 ## Excluding packages
 

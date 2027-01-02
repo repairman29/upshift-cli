@@ -46,13 +46,10 @@ function resolveFrom(packages: Record<string, LockPackage>, fromKey: string, pee
   }
 }
 
-function satisfies(version: string, range: string): boolean {
-  if (!semver.valid(version)) return true; // git/file/alias versions: can't judge, don't block
-  try {
-    return semver.satisfies(version, range, { includePrerelease: true });
-  } catch {
-    return true; // unparsable range: don't block
-  }
+/** False only for a real mismatch: a git/file/alias version or an unparsable range can't be judged, so don't block. */
+export function satisfies(version: string, range: string): boolean {
+  if (!semver.valid(version) || semver.validRange(range) === null) return true;
+  return semver.satisfies(version, range, { includePrerelease: true });
 }
 
 /**
@@ -78,6 +75,37 @@ export function findLockfilePeerConflicts(lock: NpmLockfile): PeerConflict[] {
           requiredBy: name,
           requiredByVersion: pkg.version,
         });
+      }
+    }
+  }
+  return conflicts;
+}
+
+/**
+ * Peers that a workspace package gets in a different version than its own dependencies do.
+ *
+ * Inside a workspace npm does not refuse an upgrade that breaks a hoisted package's peer range: it installs
+ * the new version in `packages/a/node_modules` and leaves the old one at the root for the package that needs
+ * it. Every range is then satisfied, but the app and its dependency load two different copies (two Reacts).
+ * npm accepts such a tree, so this is not part of {@link findLockfilePeerConflicts}.
+ */
+export function findSplitWorkspacePeers(lock: NpmLockfile): PeerConflict[] {
+  const packages = lock.packages;
+  if (!packages || typeof packages !== "object") return [];
+  const conflicts: PeerConflict[] = [];
+  for (const [key, workspace] of Object.entries(packages)) {
+    if (!key || !workspace || workspace.link || nameFromKey(key)) continue;
+    const declared = {
+      ...(workspace.optionalDependencies as object | undefined),
+      ...(workspace.devDependencies as object | undefined),
+      ...(workspace.dependencies as object | undefined),
+    };
+    for (const name of Object.keys(declared)) {
+      const pkg = resolveFrom(packages, key, name);
+      for (const [peer, range] of Object.entries(pkg?.peerDependencies ?? {})) {
+        const found = peer in declared ? resolveFrom(packages, key, peer)?.version : undefined;
+        if (!found || satisfies(found, range)) continue;
+        conflicts.push({ peer, required: range, found, requiredBy: name, requiredByVersion: pkg?.version });
       }
     }
   }

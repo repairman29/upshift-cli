@@ -190,6 +190,7 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       spinner.succeed("Dry run complete");
       const addCmd = getAddCommand(packageManager, options.packageName, installVersion, {
         ignoreScripts: options.ignoreScripts,
+        cwd: options.cwd,
       });
       process.stdout.write(
         [

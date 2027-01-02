@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import ora from "ora";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, realpathSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
 import { getBunOutdated, resolvePackageManager, type PackageManager } from "./package-manager.js";
@@ -9,7 +9,7 @@ import { formatExcluded, partitionExcluded, resolveExcludePatterns, type Exclude
 import { summarizeVulnerabilityCounts } from "./health-score.js";
 import { fetchWithRetry, fetchWithTimeout } from "./http.js";
 import { getRegistryOutdated, getYarnBerryOutdated, isYarnBerry, npmRegistry } from "./yarn-berry.js";
-import { npmWorkspaceContext } from "./npm-workspace.js";
+import { npmWorkspaceContext, packageName } from "./npm-workspace.js";
 import { missingDevDependencies, npmAliasKeys, runNpmOutdatedFor } from "./npm-outdated.js";
 import {
   auditStatusJson,
@@ -366,12 +366,29 @@ function outdatedFailure(pm: string, cwd: string, reason: string): Error {
   return Object.assign(new Error(`${pm} outdated failed in ${cwd}: ${reason}`), { code: "OUTDATED_FAILED" });
 }
 
+type OutdatedJson = {
+  current: string;
+  wanted: string;
+  latest: string;
+  type?: string;
+  dependencyType?: string;
+  /** npm: the package that depends on it. */
+  dependent?: string;
+};
+
+/** The name npm gives a package from its location: the directory, with its scope directory if it has one. */
+function npmFolderName(dir: string): string {
+  const full = realpathSync(dir); // npm sees the real path of its working directory
+  const scope = path.basename(path.dirname(full));
+  return scope.startsWith("@") ? `${scope}/${path.basename(full)}` : path.basename(full);
+}
+
 /** Parse `npm outdated --json` / `pnpm outdated --json` output, throwing on the error shapes those tools emit. */
 function parseOutdatedJson(
   pm: "npm" | "pnpm",
   cwd: string,
   result: { stdout: string; stderr: string; exitCode: number }
-): Record<string, { current: string; wanted: string; latest: string; type?: string; dependencyType?: string }> {
+): Record<string, OutdatedJson> {
   const stdout = result.stdout.trim();
   if (!stdout) {
     // Both exit 1 *with JSON on stdout* when something is outdated; exit 1 with nothing on stdout is a failure.
@@ -389,10 +406,7 @@ function parseOutdatedJson(
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw outdatedFailure(pm, cwd, `unexpected output: ${stdout.slice(0, 200)}`);
   }
-  const entries = parsed as Record<
-    string,
-    { current: string; wanted: string; latest: string; type?: string; dependencyType?: string }
-  >;
+  const entries = parsed as Record<string, OutdatedJson>;
   const isNpmError = /npm (ERR!|error)/i.test(result.stderr) || /^\s*\S*\s*ERR(OR)?\b/m.test(result.stderr);
   if (result.exitCode !== 0 && Object.keys(entries).length === 0 && isNpmError) {
     throw outdatedFailure(pm, cwd, summarizeStderr(result.stderr));
@@ -405,11 +419,24 @@ function parseOutdatedJson(
  * it is filled from the lockfile (or the package.json range) so callers never see `undefined`
  * and bump kinds (major/minor/patch) are computed against the real version.
  */
-export async function getOutdatedDependencies(packageManager: PackageManager, cwd: string): Promise<OutdatedEntry[]> {
-  return normalizeOutdated(cwd, await getOutdatedDependenciesRaw(packageManager, cwd));
+export async function getOutdatedDependencies(
+  packageManager: PackageManager,
+  cwd: string,
+  opts: { ownOnly?: boolean } = {}
+): Promise<OutdatedEntry[]> {
+  return normalizeOutdated(cwd, await getOutdatedDependenciesRaw(packageManager, cwd, opts.ownOnly ?? false));
 }
 
-async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: string): Promise<OutdatedEntry[]> {
+/**
+ * npm (at a workspace root) and Yarn 1 (anywhere in a workspace) list the outdated dependencies of every
+ * workspace package. `ownOnly` keeps those of `cwd` itself: an upgrade must not add the others to its
+ * package.json.
+ */
+async function getOutdatedDependenciesRaw(
+  packageManager: PackageManager,
+  cwd: string,
+  ownOnly: boolean
+): Promise<OutdatedEntry[]> {
   assertPackageJsonParses(cwd);
 
   if (packageManager === "npm") {
@@ -444,17 +471,20 @@ async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: s
     const parsedMissing = extra.value ? parseOutdatedJson("npm", cwd, extra.value) : {};
 
     const aliases = npmAliasKeys(cwd);
-    const toEntries = (from: typeof parsed): OutdatedEntry[] =>
-      Object.entries(from).map(([key, info]) => ({
-        name: aliases.get(key) ?? key,
-        current: info.current,
-        wanted: info.wanted,
-        latest: info.latest,
-        type: info.type,
-      }));
-    const entries = toEntries(parsed).filter((e) => !ws?.linkedSiblings.has(e.name));
+    const toEntries = (from: typeof parsed, onlyOwn: boolean): OutdatedEntry[] =>
+      Object.entries(from).flatMap(([key, value]) => {
+        // A list when several workspace packages depend on it. npm names a dependent after its directory.
+        const rows = [value].flat();
+        const own = rows.find((row) => !row.dependent || row.dependent === npmFolderName(cwd));
+        const info = own ?? (onlyOwn ? undefined : rows[0]);
+        if (!info) return [];
+        const { current, wanted, latest, type } = info;
+        return [{ name: aliases.get(key) ?? key, current, wanted, latest, type }];
+      });
+    const entries = toEntries(parsed, ownOnly && ws !== null).filter((e) => !ws?.linkedSiblings.has(e.name));
     const listed = new Set(entries.map((e) => e.name));
-    for (const e of toEntries(parsedMissing)) {
+    // That lookup runs in a temporary directory with only `missing` in it, so every row is this package's.
+    for (const e of toEntries(parsedMissing, false)) {
       if (e.name in missing && !listed.has(e.name)) entries.push({ ...e, type: "devDependencies" });
     }
     return entries;
@@ -478,7 +508,7 @@ async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: s
       try {
         const obj = JSON.parse(line) as {
           type?: string;
-          data?: string | { body?: Array<[string, string, string, string, string, string]> };
+          data?: string | { head?: string[]; body?: string[][] };
         };
         if (obj.type === "error") {
           // e.g. {"type":"error","data":"SyntaxError: .../package.json: Expected property name ...\n    at ..."}
@@ -488,8 +518,11 @@ async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: s
         }
         if (obj.type === "table" && typeof obj.data === "object" && obj.data?.body) {
           sawTable = true;
+          // [name, current, wanted, latest, type, url], with a "Workspace" column before the type in a workspace
+          const workspaceAt = obj.data.head?.indexOf("Workspace") ?? -1;
           for (const row of obj.data.body) {
-            // [name, current, wanted, latest, type, url]
+            const workspace = workspaceAt < 0 ? undefined : row.splice(workspaceAt, 1)[0];
+            if (ownOnly && workspace !== undefined && workspace !== packageName(cwd)) continue;
             entries.push({
               name: row[0],
               current: row[1],
