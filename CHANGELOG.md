@@ -2,7 +2,9 @@
 
 All notable changes to `upshift-cli` are listed here. Versions follow [semver](https://semver.org/).
 
-## Unreleased
+## 0.7.0 (2027-01-02)
+
+Checks that could not finish now say so instead of reporting a clean result. **Two things can turn a passing CI job red:** `radar` and the GitHub Action fail when the vulnerability audit does not finish, and `license --deny GPL-3.0` also catches `GPL-3.0-only` and `GPL-3.0-or-later`.
 
 ### Fixed
 

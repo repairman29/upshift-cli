@@ -328,7 +328,7 @@ Every registry and webhook request uses bounded timeouts (`UPSHIFT_HTTP_TIMEOUT_
 
 ## Replay lab: 50 breaking upgrades, measured
 
-`npm run bench:replay` runs the built CLI and real npm through 50 upgrade cases against a loopback stub registry offline. Results for 0.6.0:
+`npm run bench:replay` runs the built CLI and real npm through 50 upgrade cases against a loopback stub registry offline. Results for 0.7.0:
 
 | Measure | Result |
 |---|---|
