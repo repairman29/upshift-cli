@@ -5,25 +5,21 @@ These tools overlap but do different jobs, so a cell reads n/a where a tool does
 
 ## Where upshift is slower or worse
 
-- Cold scan of api-service: 3.7x the time of npm-check-updates (1.83 s against 0.49 s).
-- Cold scan of api-service: 2.4x the time of taze (1.83 s against 0.75 s).
-- Cold scan of web-app: 94.1x the time of npm-check-updates (65.76 s against 0.70 s).
-- Cold scan of web-app: 30.7x the time of taze (65.76 s against 2.14 s).
-- Cold scan of odd-specs: 2.9x the time of npm-check-updates (1.01 s against 0.34 s).
-- Cold scan of odd-specs: 2.7x the time of taze (1.01 s against 0.37 s).
-- Tested upgrade of upgrade-linked, isolate mode: 2.4x the time of npm-check-updates, doctor mode (6.24 s against 2.57 s).
-- api-service, fresh clone: 7 missing or wrong entries for 25 packages that are behind. npm-check-updates had 0, taze 0.
-- web-app, fresh clone: 20 missing or wrong entries for 43 packages that are behind. npm-check-updates had 0, taze 0.
-- odd-specs, fresh clone: 2 missing or wrong entries for 7 packages that are behind. npm-check-updates had 1, taze 1.
-- odd-specs, after npm ci: 3 missing or wrong entries for 7 packages that are behind. npm-check-updates had 1, taze 1.
+- Cold scan of api-service: 4.1x the time of npm-check-updates (1.92 s against 0.47 s).
+- Cold scan of api-service: 2.4x the time of taze (1.92 s against 0.79 s).
+- Cold scan of web-app: 83.9x the time of npm-check-updates (56.38 s against 0.67 s).
+- Cold scan of web-app: 27.2x the time of taze (56.38 s against 2.07 s).
+- Cold scan of odd-specs: 3.0x the time of npm-check-updates (1.08 s against 0.36 s).
+- Cold scan of odd-specs: 2.5x the time of taze (1.08 s against 0.44 s).
+- Tested upgrade of upgrade-linked, isolate mode: 2.3x the time of npm-check-updates, doctor mode (6.97 s against 3.00 s).
 - upgrade-mixed, batch mode: one breaking package rolls back everything, so 0 of 9 safe upgrades landed.
-- upgrade-linked, isolate mode: held back `react`, `react-dom`, which npm-check-updates, doctor mode landed. Packages that must move together fail one at a time.
 - Interrupted with Ctrl-C while testing: the half-tested upgrade stayed in place. npm-check-updates does the same.
 
 ## Where upshift is faster or safer
 
-- Tested upgrade of upgrade-mixed, isolate mode: 1.2x faster than npm-check-updates, doctor mode (27.20 s against 31.51 s).
-- Tested upgrade of upgrade-all-breaking, isolate mode: 1.1x faster than npm-check-updates, doctor mode (3.19 s against 3.66 s).
+- Tested upgrade of upgrade-mixed, isolate mode: 1.2x faster than npm-check-updates, doctor mode (29.04 s against 33.84 s).
+- odd-specs, fresh clone: 0 missing or wrong entries for 7 packages that are behind. npm-check-updates had 1, taze 1.
+- odd-specs, after npm ci: 0 missing or wrong entries for 7 packages that are behind. npm-check-updates had 1, taze 1.
 - upgrade-mixed: left a project whose clean install and tests pass. taze did not, and does not claim to check.
 - upgrade-all-breaking: left a project whose clean install and tests pass. taze did not, and does not claim to check.
 
@@ -32,7 +28,7 @@ These tools overlap but do different jobs, so a cell reads n/a where a tool does
 |  |  |
 | --- | --- |
 | Date | 2027-01-02 |
-| upshift-cli | 0.6.1, packed from commit `6e39b698f17e` |
+| upshift-cli | 0.6.1, packed from commit `610d06f2a658` |
 | npm-check-updates | 23.1.1 |
 | taze | 21.4.0 |
 | Node.js and npm | v22.24.0, npm 10.9.9 |
@@ -48,45 +44,42 @@ These tools overlap but do different jobs, so a cell reads n/a where a tool does
 
 ## Scan: what is behind?
 
-upshift also runs a vulnerability audit in this command, which the other two do not do. That is part of its time, and it is the command people run, so it is not subtracted. The two npm rows show the commands that upshift runs underneath.
+upshift also runs a vulnerability audit in this command, which the other two do not do. That is part of its time, and it is the command people run, so it is not subtracted. The two npm rows show the commands that upshift runs underneath. In a fresh clone it runs `npm outdated` a second time, for the devDependencies that the first run leaves out.
 
 ### api-service (26 dependencies, 25 behind)
 
 | Tool | Cold | Warm | Requests, cold | Downloaded, cold |
 | --- | --- | --- | --- | --- |
-| upshift | 1.83 s (1.79 to 2.11) | 1.26 s (1.13 to 1.32) | 49 | 2.3 MB |
-| npm-check-updates | 0.49 s (0.47 to 0.50) | 0.48 s (0.46 to 0.51) | 26 | 4.5 MB |
-| taze | 0.75 s (0.73 to 1.01) | 0.09 s (0.09 to 0.10) | 26 | 5.7 MB |
-| npm outdated (reference) | 0.52 s (0.50 to 0.57) | 0.38 s (0.38 to 0.40) | 19 | 1.2 MB |
-| npm audit (reference) | 1.29 s (1.25 to 1.40) | not measured | 40 | 1.8 MB |
+| upshift | 1.92 s (1.77 to 1.95) | 1.20 s (1.16 to 1.24) | 54 | 5.2 MB |
+| npm-check-updates | 0.47 s (0.45 to 0.49) | 0.49 s (0.47 to 0.52) | 26 | 4.5 MB |
+| taze | 0.79 s (0.74 to 0.80) | 0.09 s (0.09 to 0.11) | 26 | 5.7 MB |
+| npm outdated (reference) | 0.53 s (0.51 to 0.56) | 0.38 s (0.38 to 0.40) | 19 | 1.2 MB |
+| npm audit (reference) | 1.30 s (1.27 to 1.32) | not measured | 40 | 1.8 MB |
 
 | Tool | Correct, fresh clone | Correct, after npm ci | Wrong target, fresh / after | False alarms, fresh / after |
 | --- | --- | --- | --- | --- |
-| upshift | 18 of 25 | 25 of 25 | 0 / 0 | 0 / 0 |
+| upshift | 25 of 25 | 25 of 25 | 0 / 0 | 0 / 0 |
 | npm-check-updates | 25 of 25 | 25 of 25 | 0 / 0 | 0 / 0 |
 | taze | 25 of 25 | 25 of 25 | 0 / 0 | 0 / 0 |
 | npm outdated (reference) | 18 of 25 | 25 of 25 | 0 / 0 | 1 / 0 |
-
-- upshift missed `@types/express`, `@types/node`, `eslint`, `nodemon`, `prettier`, `supertest`, `typescript` in the fresh clone.
 
 ### web-app (44 dependencies, 43 behind)
 
 | Tool | Cold | Warm | Requests, cold | Downloaded, cold |
 | --- | --- | --- | --- | --- |
-| upshift | 65.76 s (63.45 to 66.43) | 2.79 s (2.77 to 2.91) | 102 | 24.2 MB |
-| npm-check-updates | 0.70 s (0.67 to 0.70) | 0.71 s (0.69 to 0.73) | 44 | 18.7 MB |
-| taze | 2.14 s (2.10 to 2.20) | 0.12 s (0.12 to 0.13) | 44 | 26.9 MB |
-| npm outdated (reference) | 0.77 s (0.76 to 0.87) | 0.54 s (0.54 to 0.57) | 24 | 7.2 MB |
-| npm audit (reference) | 63.40 s (62.11 to 64.64) | not measured | 86 | 18.4 MB |
+| upshift | 56.38 s (54.98 to 62.92) | 2.94 s (2.76 to 3.10) | 109 | 27.8 MB |
+| npm-check-updates | 0.67 s (0.65 to 0.72) | 0.66 s (0.65 to 0.71) | 44 | 18.7 MB |
+| taze | 2.07 s (2.04 to 2.39) | 0.12 s (0.12 to 0.15) | 44 | 26.9 MB |
+| npm outdated (reference) | 0.79 s (0.73 to 0.85) | 0.55 s (0.52 to 0.63) | 24 | 7.2 MB |
+| npm audit (reference) | 57.04 s (51.49 to 63.88) | not measured | 86 | 18.4 MB |
 
 | Tool | Correct, fresh clone | Correct, after npm ci | Wrong target, fresh / after | False alarms, fresh / after |
 | --- | --- | --- | --- | --- |
-| upshift | 23 of 43 | 43 of 43 | 0 / 0 | 0 / 0 |
+| upshift | 43 of 43 | 43 of 43 | 0 / 0 | 0 / 0 |
 | npm-check-updates | 43 of 43 | 43 of 43 | 0 / 0 | 0 / 0 |
 | taze | 43 of 43 | 43 of 43 | 0 / 0 | 0 / 0 |
 | npm outdated (reference) | 23 of 43 | 43 of 43 | 0 / 0 | 0 / 0 |
 
-- upshift missed `@testing-library/jest-dom`, `@testing-library/react`, `@testing-library/user-event`, `@types/react`, `@types/react-dom`, `@typescript-eslint/eslint-plugin`, `@typescript-eslint/parser`, `@vitejs/plugin-react`, `autoprefixer`, `eslint`, `eslint-config-prettier`, `eslint-plugin-react-hooks`, `jsdom`, `msw`, `postcss`, `prettier`, `tailwindcss`, `typescript`, `vite`, `vitest` in the fresh clone.
 - npm-check-updates also suggested raising the declared range of 1 package whose installed version is already the latest. Not counted either way.
 - taze also suggested raising the declared range of 1 package whose installed version is already the latest. Not counted either way.
 
@@ -94,29 +87,25 @@ upshift also runs a vulnerability audit in this command, which the other two do 
 
 | Tool | Cold | Warm | Requests, cold | Downloaded, cold |
 | --- | --- | --- | --- | --- |
-| upshift | 1.01 s (0.98 to 1.04) | 0.87 s (0.81 to 0.89) | 10 | 1.8 MB |
-| npm-check-updates | 0.34 s (0.32 to 0.35) | 0.33 s (0.32 to 0.34) | 8 | 1.8 MB |
-| taze | 0.37 s (0.36 to 0.38) | 0.08 s (0.08 to 0.08) | 9 | 2.2 MB |
-| npm outdated (reference) | 0.47 s (0.46 to 0.48) | 0.32 s (0.32 to 0.35) | 9 | 1.8 MB |
-| npm audit (reference) | 0.49 s (0.48 to 0.51) | not measured | 4 | 0.4 MB |
+| upshift | 1.08 s (1.01 to 1.26) | 0.89 s (0.87 to 1.02) | 10 | 1.8 MB |
+| npm-check-updates | 0.36 s (0.33 to 0.37) | 0.34 s (0.32 to 0.38) | 8 | 1.8 MB |
+| taze | 0.44 s (0.39 to 0.46) | 0.09 s (0.08 to 0.09) | 9 | 2.2 MB |
+| npm outdated (reference) | 0.51 s (0.46 to 0.55) | 0.34 s (0.32 to 0.39) | 9 | 1.8 MB |
+| npm audit (reference) | 0.51 s (0.47 to 0.57) | not measured | 4 | 0.4 MB |
 
 | Tool | Correct, fresh clone | Correct, after npm ci | Wrong target, fresh / after | False alarms, fresh / after |
 | --- | --- | --- | --- | --- |
-| upshift | 6 of 7 | 6 of 7 | 0 / 0 | 1 / 2 |
+| upshift | 7 of 7 | 7 of 7 | 0 / 0 | 0 / 0 |
 | npm-check-updates | 6 of 7 | 6 of 7 | 0 / 0 | 0 / 0 |
 | taze | 6 of 7 | 6 of 7 | 0 / 0 | 0 / 0 |
 | npm outdated (reference) | 6 of 7 | 6 of 7 | 0 / 0 | 2 / 2 |
 
-- upshift missed `string-width-cjs`, before and after npm ci.
-- upshift reported `string-width-cjs:string-width@^4.2.3`, `rxjs`: not the name of a dependency that is behind.
 - npm-check-updates missed `lodash`, before and after npm ci.
 - npm-check-updates also suggested raising the declared range of 1 package whose installed version is already the latest. Not counted either way.
 - taze missed `lodash`, before and after npm ci.
 - taze also suggested raising the declared range of 1 package whose installed version is already the latest. Not counted either way.
 
-**Why upshift misses packages in a fresh clone:** it relies on `npm outdated`, which leaves out devDependencies that are not installed yet. After `npm ci` the same scan found all of them (api-service, web-app).
-
-**Why the cold scan of web-app is so slow:** `npm audit` alone takes 63.40 s with an empty cache. npm looks up every published version of each affected package and works out which ones are vulnerable, which is mostly CPU time. Later runs reuse that work from its cache.
+**Why the cold scan of web-app is so slow:** `npm audit` alone takes 57.04 s with an empty cache. npm looks up every published version of each affected package and works out which ones are vulnerable, which is mostly CPU time. Later runs reuse that work from its cache.
 
 **Correct** means the locked version is older than the registry's `latest` and the tool named that package with a target that includes `latest`. The expected answers come from the lockfile and the registry, not from any of the tools.
 In odd-specs, `lodash` is declared as the tag `latest`: there is no range to raise, so tools that only edit package.json have nothing to report, although the locked version is behind.
@@ -136,10 +125,10 @@ Each run starts from an installed project with passing tests; that set-up is not
 
 | Tool | Time | Test runs | Safe upgrades landed | Breaking upgrades landed | Clean install passes | Exit code | Files left behind |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| upshift, isolate mode | 27.20 s (26.34 to 27.95) | 13 | 9 of 9 | 0 | yes | 1 | `.upshift` |
-| upshift, batch mode | 12.61 s (11.95 to 12.73) | 1 | 0 of 9 | 0 | yes | 1 | `.upshift` |
-| npm-check-updates, doctor mode | 31.51 s (31.09 to 33.07) | 15 | 9 of 9 | 0 | yes | 0 | none |
-| taze, write and install | 1.45 s (1.42 to 1.49) | n/a | 0 of 9 | 0 | **no** | 1 | none |
+| upshift, isolate mode | 29.04 s (28.19 to 30.55) | 13 | 9 of 9 | 0 | yes | 1 | `.upshift` |
+| upshift, batch mode | 13.72 s (13.31 to 15.19) | 1 | 0 of 9 | 0 | yes | 1 | `.upshift` |
+| npm-check-updates, doctor mode | 33.84 s (33.73 to 36.41) | 15 | 9 of 9 | 0 | yes | 0 | none |
+| taze, write and install | 1.58 s (1.49 to 1.70) | n/a | 0 of 9 | 0 | **no** | 1 | none |
 
 On its own, the latest version of: `chalk` (tests fail), `express` (tests fail), `glob` (tests fail), `p-limit` (tests fail), `eslint` (tests fail).
 
@@ -149,10 +138,10 @@ taze, write and install: `npm ci` failed with ERESOLVE. package.json was changed
 
 | Tool | Time | Test runs | Safe upgrades landed | Breaking upgrades landed | Clean install passes | Exit code | Files left behind |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| upshift, isolate mode | 6.24 s (6.15 to 6.43) | 6 | 6 of 8 | 0 | yes | 1 | `.upshift` |
-| upshift, batch mode | 4.64 s (4.54 to 4.76) | 1 | 8 of 8 | 0 | yes | 0 | `.upshift` |
-| npm-check-updates, doctor mode | 2.57 s (2.55 to 2.65) | 2 | 8 of 8 | 0 | yes | 0 | none |
-| taze, write and install | 1.96 s (1.92 to 2.02) | n/a | 8 of 8 | 0 | yes | 0 | none |
+| upshift, isolate mode | 6.97 s (6.81 to 7.23) | 7 | 8 of 8 | 0 | yes | 0 | `.upshift` |
+| upshift, batch mode | 5.49 s (5.33 to 5.76) | 1 | 8 of 8 | 0 | yes | 0 | `.upshift` |
+| npm-check-updates, doctor mode | 3.00 s (2.86 to 3.26) | 2 | 8 of 8 | 0 | yes | 0 | none |
+| taze, write and install | 2.32 s (2.09 to 2.49) | n/a | 8 of 8 | 0 | yes | 0 | none |
 
 On its own, the latest version of: `react` (tests fail), `react-dom` (peer conflict).
 
@@ -160,10 +149,10 @@ On its own, the latest version of: `react` (tests fail), `react-dom` (peer confl
 
 | Tool | Time | Test runs | Safe upgrades landed | Breaking upgrades landed | Clean install passes | Exit code | Files left behind |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| upshift, isolate mode | 3.19 s (3.18 to 3.27) | 3 | n/a | 0 | yes | 1 | `.upshift` |
-| upshift, batch mode | 2.31 s (2.26 to 2.37) | 1 | n/a | 0 | yes | 1 | `.upshift` |
-| npm-check-updates, doctor mode | 3.66 s (3.65 to 3.75) | 5 | n/a | 0 | yes | 0 | none |
-| taze, write and install | 0.89 s (0.85 to 0.94) | n/a | n/a | 3 | **no** | 0 | none |
+| upshift, isolate mode | 3.62 s (3.52 to 3.80) | 3 | n/a | 0 | yes | 1 | `.upshift` |
+| upshift, batch mode | 2.54 s (2.36 to 2.55) | 1 | n/a | 0 | yes | 1 | `.upshift` |
+| npm-check-updates, doctor mode | 3.94 s (3.73 to 4.10) | 5 | n/a | 0 | yes | 0 | none |
+| taze, write and install | 0.98 s (0.95 to 1.03) | n/a | n/a | 3 | **no** | 0 | none |
 
 On its own, the latest version of: `chalk` (tests fail), `glob` (tests fail), `p-limit` (tests fail).
 
@@ -196,7 +185,7 @@ taze does not test or roll back, so there is nothing to compare. It is meant to 
 
 ```bash
 npm ci && npm run build
-node benchmarks/cold-sota-bench.mjs            # took 40 minutes here; uses Docker
+node benchmarks/cold-sota-bench.mjs            # took 41 minutes here; uses Docker
 node benchmarks/cold-sota-bench.mjs --render   # only rebuild this file
 ```
 
