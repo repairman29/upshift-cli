@@ -10,6 +10,7 @@ import { summarizeVulnerabilityCounts } from "./health-score.js";
 import { fetchWithRetry, fetchWithTimeout } from "./http.js";
 import { getRegistryOutdated, getYarnBerryOutdated, isYarnBerry, npmRegistry } from "./yarn-berry.js";
 import { npmWorkspaceContext } from "./npm-workspace.js";
+import { missingDevDependencies, npmAliasKeys, runNpmOutdatedFor } from "./npm-outdated.js";
 import {
   auditStatusJson,
   auditUnknownReason,
@@ -412,10 +413,17 @@ async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: s
       // compare the declared ranges with the registry; `current` comes from package-lock.json.
       return getRegistryOutdated(cwd, { label: "npm", registry: npmRegistry(cwd), skip: ws.linkedSiblings });
     }
-    const result = await runCommand("npm", ["outdated", "--json"], cwd, [0, 1]);
+    // npm leaves out devDependencies that are not on disk: ask for those separately, at the same time.
+    const root = ws?.root ?? cwd;
+    const missing = missingDevDependencies(cwd, root, ws?.linkedSiblings);
+    const [main, extra] = await Promise.allSettled([
+      runCommand("npm", ["outdated", "--json"], cwd, [0, 1]),
+      Object.keys(missing).length ? runNpmOutdatedFor(missing, root) : null,
+    ]);
+    if (main.status === "rejected") throw main.reason;
     let parsed: ReturnType<typeof parseOutdatedJson>;
     try {
-      parsed = parseOutdatedJson("npm", cwd, result);
+      parsed = parseOutdatedJson("npm", cwd, main.value);
     } catch (err) {
       // npm loads every workspace's package.json, so one broken sibling fails the whole run with
       // errors like "Exit prior to config file resolving". Name the file that needs fixing.
@@ -426,15 +434,24 @@ async function getOutdatedDependenciesRaw(packageManager: PackageManager, cwd: s
       throw err;
     }
 
-    return Object.entries(parsed)
-      .filter(([name]) => !ws?.linkedSiblings.has(name))
-      .map(([name, info]) => ({
-        name,
+    if (extra.status === "rejected") throw extra.reason;
+    const parsedMissing = extra.value ? parseOutdatedJson("npm", cwd, extra.value) : {};
+
+    const aliases = npmAliasKeys(cwd);
+    const toEntries = (from: typeof parsed): OutdatedEntry[] =>
+      Object.entries(from).map(([key, info]) => ({
+        name: aliases.get(key) ?? key,
         current: info.current,
         wanted: info.wanted,
         latest: info.latest,
         type: info.type,
       }));
+    const entries = toEntries(parsed).filter((e) => !ws?.linkedSiblings.has(e.name));
+    const listed = new Set(entries.map((e) => e.name));
+    for (const e of toEntries(parsedMissing)) {
+      if (e.name in missing && !listed.has(e.name)) entries.push({ ...e, type: "devDependencies" });
+    }
+    return entries;
   }
 
   if (packageManager === "yarn") {
