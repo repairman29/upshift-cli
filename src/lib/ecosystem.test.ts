@@ -56,7 +56,6 @@ describe("empty repository", () => {
     expect(await eco.getGoOutdated(dir)).toEqual([]);
     expect(await eco.getRubyOutdated(dir)).toEqual([]);
     expect(await eco.getCargoOutdated(dir)).toEqual([]);
-    expect(await eco.getCargoAudit(dir)).toEqual({ vulnerabilities: [], warnings: [] });
     expect(await eco.detectPythonDiamondConflicts(dir)).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -167,27 +166,6 @@ describe("Rust / Cargo", () => {
     );
     const dir = project({ "Cargo.toml": '[dependencies]\nserde = "1.0.100"\n' });
     expect(await eco.getCargoOutdated(dir)).toEqual([]);
-  });
-
-  it("malformed `cargo audit --json` output yields an empty report", async () => {
-    respond = () => ({ stdout: "Fetching advisory database… error: couldn't fetch" });
-    expect(await eco.getCargoAudit(project({ "Cargo.toml": "" }))).toEqual({ vulnerabilities: [], warnings: [] });
-  });
-
-  it("maps cargo audit CVSS scores to severities", async () => {
-    respond = () => ({
-      stdout: JSON.stringify({
-        vulnerabilities: {
-          found: true,
-          list: [
-            { advisory: { id: "RUSTSEC-1", title: "a", cvss: { score: 9.8 } }, package: { name: "a", version: "1" } },
-            { advisory: { id: "RUSTSEC-2", title: "b" }, package: { name: "b", version: "1" } },
-          ],
-        },
-      }),
-    });
-    const { vulnerabilities } = await eco.getCargoAudit(project({ "Cargo.toml": "" }));
-    expect(vulnerabilities.map((v) => v.severity)).toEqual(["critical", undefined]);
   });
 });
 

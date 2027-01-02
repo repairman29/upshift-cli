@@ -8,6 +8,7 @@ import {
   getOutdatedPackages,
   getTestScript,
   installPackage,
+  installPackagesTogether,
   runTests,
   reinstallDependencies,
   type PackageManager,
@@ -22,6 +23,10 @@ import { detectEcosystem } from "./ecosystem.js";
 import { getPythonOutdated, getRubyOutdated, getGoOutdated } from "./ecosystem.js";
 import { runCommand } from "./exec.js";
 import { describePeerConflict, toPeerConflictError } from "./peer-deps.js";
+import { groupCoupledUpgrades, type CandidatePeers } from "./coupled-upgrades.js";
+import { createPeerReader } from "./npm-peers.js";
+import { readDeclaredRanges } from "./locked-versions.js";
+import { berryRegistry, isYarnBerry, registrySpec } from "./yarn-berry.js";
 import { findLockfilePeerConflicts, formatPeerConflict, type NpmLockfile } from "./rollback-peers.js";
 import { runPythonUpgrade, createBackupPython, tryRollbackPython, getTestCommandPython } from "./upgrade-python.js";
 import { runRubyUpgrade, createBackupRuby, tryRollbackRuby, getTestCommandRuby } from "./upgrade-ruby.js";
@@ -34,7 +39,10 @@ export type BatchUpgradeOptions = {
   yes?: boolean;
   skipTests?: boolean;
   ignoreScripts?: boolean;
-  /** Node only (npm/yarn/pnpm/bun): install + test each package on its own; a failure rolls back only that package. */
+  /**
+   * Node only (npm/yarn/pnpm/bun): install + test each package on its own; a failure rolls back only that
+   * package. Packages that only work together (react + react-dom) are one unit.
+   */
   isolate?: boolean;
   /** Write a machine-readable JSON report of the run to this path. */
   reportPath?: string;
@@ -50,6 +58,8 @@ export type BatchReportEntry = {
   from: string;
   to: string;
   type: UpgradeType;
+  /** --isolate only: every package of the unit this one was upgraded (or reverted) with, itself included. Absent when it was alone. */
+  group?: string[];
 };
 
 export type BatchFailure = BatchReportEntry & {
@@ -93,6 +103,7 @@ export type UpgradeCandidate = {
   latest: string;
   upgradeType: "major" | "minor" | "patch";
   target: string;
+  group?: string[];
 };
 
 export async function runBatchUpgrade(options: BatchUpgradeOptions): Promise<BatchReport> {
@@ -162,8 +173,16 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
       return report;
     }
 
+    const units = options.isolate
+      ? groupCoupledUpgrades(candidates, await readCandidatePeers(options.cwd, packageManager, candidates))
+      : [];
+    for (const unit of units) if (unit.length > 1) for (const pkg of unit) pkg.group = unit.map((p) => p.name);
+
     spinner.succeed(`Found ${candidates.length} ${options.mode} upgrades (${packageManager})`);
     printCandidates(candidates);
+    for (const unit of units) {
+      if (unit.length > 1) process.stdout.write(chalk.gray(`\n  Upgraded as one unit: ${unitName(unit)}\n`));
+    }
     report.planned = candidates.map(toEntry);
 
     if (options.dryRun) {
@@ -181,7 +200,7 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
     const hasTests = !options.skipTests && Boolean(customTestCommand || getTestScript(options.cwd));
 
     if (options.isolate) {
-      await upgradeIsolated(options, packageManager, lockRoot, candidates, hasTests, report);
+      await upgradeIsolated(options, packageManager, lockRoot, units, hasTests, report);
     } else {
       for (const pkg of candidates) {
         const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
@@ -242,10 +261,37 @@ async function runBatchUpgradeNode(options: BatchUpgradeOptions): Promise<BatchR
   }
 }
 
+const unitName = (unit: UpgradeCandidate[]): string => unit.map((p) => p.name).join(" + ");
+
+/** Peer ranges of every candidate in its current and target version, from the registry. */
+async function readCandidatePeers(
+  cwd: string,
+  pm: PackageManager,
+  candidates: UpgradeCandidate[]
+): Promise<Map<string, CandidatePeers>> {
+  const out = new Map<string, CandidatePeers>();
+  if (candidates.length < 2) return out;
+  const readPeers = createPeerReader(cwd, pm === "yarn" && isYarnBerry(cwd) ? { registry: berryRegistry(cwd) } : {});
+  const ranges = readDeclaredRanges(cwd);
+  const queue = [...candidates];
+  const worker = async () => {
+    for (let c = queue.shift(); c; c = queue.shift()) {
+      // An alias (npm:other@^1) has the other package's peers; a git or file dependency has none here.
+      const pkg = registrySpec(c.name, ranges.get(c.name) ?? "*")?.pkg ?? c.name;
+      const [current, target] = await readPeers(pkg, [c.current, c.target]);
+      out.set(c.name, { current, target });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, candidates.length) }, worker));
+  return out;
+}
+
 /**
- * Upgrade one package at a time: install, check peer ranges, run tests, and on failure restore
- * package.json and the lockfile(s) to the exact bytes before THAT package (deleting any lockfile
+ * Upgrade one unit at a time: install, check peer ranges, run tests, and on failure restore
+ * package.json and the lockfile(s) to the exact bytes before THAT unit (deleting any lockfile
  * the install created) and reinstall, so one breaking upgrade never blocks or poisons the rest.
+ * A unit is a single package, or packages that only work together (see coupled-upgrades.ts): those
+ * are installed by one command and tested once, and they land or are reverted together.
  *
  * Peer-range conflicts (e.g. bumping `@stripe/stripe-js` past the range `@stripe/react-stripe-js`
  * peer-depends on) are caught twice: an install the package manager refuses (npm ERESOLVE, pnpm
@@ -260,49 +306,53 @@ async function upgradeIsolated(
   options: BatchUpgradeOptions,
   packageManager: PackageManager,
   lockRoot: string,
-  candidates: UpgradeCandidate[],
+  units: UpgradeCandidate[][],
   hasTests: boolean,
   report: BatchReport
 ): Promise<void> {
   const files = getBackupFileList(options.cwd, packageManager, lockRoot);
+  const installOptions = options.ignoreScripts ? { ignoreScripts: true } : undefined;
   let testsRan = false;
 
-  for (let idx = 0; idx < candidates.length; idx++) {
-    const pkg = candidates[idx];
+  for (let idx = 0; idx < units.length; idx++) {
+    const unit = units[idx];
+    const name = unitName(unit);
+    const change = unit.map((p) => `${p.name} ${p.current} → ${p.target}`).join(", ");
     const snapshot = snapshotFiles(files);
     const peersBefore = new Set(lockfilePeerConflicts(files).map(formatPeerConflict));
+    const fail = (stage: BatchFailure["stage"], reason: string) => {
+      for (const pkg of unit) report.failed.push({ ...toEntry(pkg), stage, reason });
+    };
     const revert = async (): Promise<boolean> => {
       const ok = await restoreSnapshot(options.cwd, packageManager, files, snapshot, options.ignoreScripts);
       if (!ok) {
         process.stdout.write(
-          chalk.red(`  Restoring the tree after ${pkg.name} failed; run \`upshift rollback\` to recover.\n`)
+          chalk.red(`  Restoring the tree after ${name} failed; run \`upshift rollback\` to recover.\n`)
         );
-        for (const rest of candidates.slice(idx + 1)) {
+        for (const rest of units.slice(idx + 1).flat()) {
           report.failed.push({
             ...toEntry(rest),
             stage: "skipped",
-            reason: `not attempted: restoring the tree after ${pkg.name} failed`,
+            reason: `not attempted: restoring the tree after ${name} failed`,
           });
         }
       }
       return ok;
     };
 
-    const pkgSpinner = ora(`Upgrading ${pkg.name}...`).start();
+    const spinner = ora(`Upgrading ${name}...`).start();
     try {
-      await installPackage(
-        options.cwd,
-        pkg.name,
-        pkg.target,
-        packageManager,
-        options.ignoreScripts ? { ignoreScripts: true } : undefined
-      );
+      if (unit.length === 1) {
+        await installPackage(options.cwd, unit[0].name, unit[0].target, packageManager, installOptions);
+      } else {
+        const packages = unit.map((p) => ({ name: p.name, version: p.target }));
+        await installPackagesTogether(options.cwd, packages, packageManager, installOptions);
+      }
     } catch (error) {
-      const peer = toPeerConflictError(error, { packageManager, packageName: pkg.name, targetVersion: pkg.target });
-      const stage = peer ? "peer" : "install";
+      const peer = toPeerConflictError(error, { packageManager, packageName: name, targetVersion: unit[0].target });
       const reason = peer?.conflicts[0] ? describePeerConflict(peer.conflicts[0]) : failureReason(error);
-      pkgSpinner.fail(`${pkg.name} failed to ${peer ? "resolve peers" : "install"}: ${reason}`);
-      report.failed.push({ ...toEntry(pkg), stage, reason });
+      spinner.fail(`${name} failed to ${peer ? "resolve peers" : "install"}: ${reason}`);
+      fail(peer ? "peer" : "install", reason);
       if (!(await revert())) break;
       continue;
     }
@@ -310,28 +360,27 @@ async function upgradeIsolated(
     const newPeers = lockfilePeerConflicts(files).filter((c) => !peersBefore.has(formatPeerConflict(c)));
     if (newPeers.length > 0) {
       const reason = describePeerConflict(newPeers[0]) + (newPeers.length > 1 ? ` (+${newPeers.length - 1} more)` : "");
-      pkgSpinner.fail(`${pkg.name} ${pkg.current} → ${pkg.target}: peer range conflict, reverted`);
-      report.failed.push({ ...toEntry(pkg), stage: "peer", reason });
+      spinner.fail(`${change}: peer range conflict, reverted`);
+      fail("peer", reason);
       if (!(await revert())) break;
       continue;
     }
 
     if (hasTests) {
-      pkgSpinner.text = `Testing ${pkg.name} ${pkg.target}...`;
+      spinner.text = `Testing ${change}...`;
       testsRan = true;
       try {
         await runTests(options.cwd, packageManager);
       } catch (error) {
-        const reason = failureReason(error);
-        pkgSpinner.fail(`${pkg.name} ${pkg.current} → ${pkg.target}: tests failed, reverted`);
-        report.failed.push({ ...toEntry(pkg), stage: "test", reason });
+        spinner.fail(`${change}: tests failed, reverted`);
+        fail("test", failureReason(error));
         if (!(await revert())) break;
         continue;
       }
     }
 
-    pkgSpinner.succeed(`${pkg.name} ${pkg.current} → ${pkg.target}${hasTests ? " (tests passed)" : ""}`);
-    report.upgraded.push(toEntry(pkg));
+    spinner.succeed(`${change}${hasTests ? " (tests passed)" : ""}`);
+    for (const pkg of unit) report.upgraded.push(toEntry(pkg));
   }
 
   if (options.skipTests) report.tests = "skipped";
@@ -574,7 +623,8 @@ function newReport(ecosystem: string, options: BatchUpgradeOptions): BatchReport
 }
 
 function toEntry(pkg: UpgradeCandidate): BatchReportEntry {
-  return { name: pkg.name, from: pkg.current, to: pkg.target, type: pkg.upgradeType };
+  const entry = { name: pkg.name, from: pkg.current, to: pkg.target, type: pkg.upgradeType };
+  return pkg.group ? { ...entry, group: pkg.group } : entry;
 }
 
 /** One line explaining why a command failed: the last non-empty stderr line, else the message. */

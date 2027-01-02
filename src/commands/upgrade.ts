@@ -21,7 +21,7 @@ export function upgradeCommand(): Command {
     .option("--ignore-scripts", "Do not run lifecycle scripts during package installation")
     .option(
       "--isolate",
-      "Batch mode (npm/yarn/pnpm/bun): install and test each package on its own; revert only the ones that fail"
+      "Batch mode (npm/yarn/pnpm/bun): install and test each package on its own (packages that only work together as one unit); revert only the ones that fail"
     )
     .option("--report <file>", "Batch mode: write a JSON report of planned, upgraded and failed packages")
     .option(

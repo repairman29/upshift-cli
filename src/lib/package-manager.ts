@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
 import { runCommand } from "./exec.js";
 import { loadConfig, parseTestCommand } from "./config.js";
@@ -247,6 +247,57 @@ export async function installPackage(
     getAddArgs(packageManager, packageName, version, getDeclaredDependency(cwd, packageName), opts),
     cwd
   );
+}
+
+/**
+ * Upgrade several packages in one install, so that npm never sees an in-between state whose peer ranges
+ * conflict. One `add` command has one set of flags, so packages declared differently from the first one
+ * (a devDependency, an exact pin) get their new range written to package.json, which the same command
+ * then installs.
+ */
+export async function installPackagesTogether(
+  cwd: string,
+  packages: Array<{ name: string; version: string }>,
+  pm: PackageManager,
+  opts?: { ignoreScripts?: boolean }
+): Promise<void> {
+  const file = path.join(cwd, "package.json");
+  const text = readFileSync(file, "utf8");
+  const manifest = JSON.parse(text.replace(/^\uFEFF/, "")) as Record<string, Record<string, string> | undefined>;
+  const plans = packages.map(({ name, version }) => {
+    const [command, spec, ...flags] = getAddArgs(pm, name, version, getDeclaredDependency(cwd, name));
+    // The range an install would save: "1.2.3" for an exact pin, "~1.2.3", else "^1.2.3"; with any "npm:real@" kept.
+    const asGiven = spec.slice(name.length + 1);
+    const keep = asGiven.includes("~") || flags.some((flag) => /exact$/.test(flag));
+    return {
+      name,
+      command,
+      spec,
+      range: keep ? asGiven : `${asGiven.slice(0, -version.length)}^${version}`,
+      // npm keeps a package in the section that declares it; --save-dev would move the others there.
+      flags: flags.filter((flag) => pm !== "npm" || flag !== "--save-dev"),
+      section: [manifest.dependencies, manifest.devDependencies, manifest.optionalDependencies].find(
+        (deps) => typeof deps?.[name] === "string"
+      ),
+    };
+  });
+  const { command, flags } = plans[0];
+  const specs: string[] = [];
+  let edited = false;
+  for (const plan of plans) {
+    if (!plan.section || plan.flags.join() === flags.join()) {
+      specs.push(plan.spec);
+      continue;
+    }
+    plan.section[plan.name] = plan.range;
+    edited = true;
+  }
+  if (edited) {
+    const indent = /^[ \t]+/m.exec(text)?.[0] ?? 2;
+    writeFileSync(file, JSON.stringify(manifest, null, indent) + (text.endsWith("\n") ? "\n" : ""));
+  }
+  const scripts = opts?.ignoreScripts ? ["--ignore-scripts"] : [];
+  await runCommand(pm, [command, ...specs, ...flags, ...scripts], cwd);
 }
 
 export async function reinstallDependencies(
