@@ -46,7 +46,6 @@ npm run audit:tarball
 
 - **Docs guard (`src/docs.test.ts`):** Verifies that every Markdown file links only to the public `repairman29/upshift-cli` repository, all relative links and `#anchors` resolve, all `upshift <command>` examples use real commands and flags, and every visible CLI command is documented in `README.md`.
 - **Replay lab (`npm run bench:replay`):** Replays 50 breaking upgrades offline against real npm and a loopback registry. Run `npm run bench:replay -- --check` after touching upgrade, rollback, or migration template code.
-
 - **Merged-PR replay (`npm run bench:pr-replay`):** Runs the tests from each of the last 10 merged commits twice, on the merged code and with that commit's code put back to its parent, and fails if fewer than 75% of the code changes have a test that fails without them. Reads local git history only and does not measure CI results. Not part of CI.
 - **Cold benchmark (`node benchmarks/cold-sota-bench.mjs`):** Compares the built CLI with npm-check-updates and taze in fresh containers and rewrites [benchmarks/RESULTS.md](benchmarks/RESULTS.md). Run it after changes that affect scan or upgrade speed. Not part of CI.
 
