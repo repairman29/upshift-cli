@@ -19,6 +19,7 @@ Current status and results: [RELEASE_CANDIDATE.md](../RELEASE_CANDIDATE.md).
   npm test
   npm run build
   npm run audit:tarball # 0 findings
+  npm run smoke:tarball # clean-room install; needs the npm registry
   npm run audit:source -- --full-history # 0 findings; needs a full clone
   node tests/replay-lab/run.mjs
   ```
