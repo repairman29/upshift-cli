@@ -17,7 +17,7 @@ export type CurrentSource = "lockfile" | "package.json";
 
 type OutdatedLike = { name: string; current?: string; wanted?: string; latest?: string };
 
-const DEP_FIELDS = ["dependencies", "devDependencies", "optionalDependencies"] as const;
+const DEP_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
 
 function readText(file: string): string | null {
   try {
@@ -27,7 +27,10 @@ function readText(file: string): string | null {
   }
 }
 
-/** Declared ranges from `<dir>/package.json` (dependencies, devDependencies, optionalDependencies). */
+/**
+ * Declared ranges from `<dir>/package.json`. The first field that declares a package wins, so a
+ * peer range only counts when nothing else declares it.
+ */
 export function readDeclaredRanges(dir: string): Map<string, string> {
   const ranges = new Map<string, string>();
   const raw = readText(path.join(dir, "package.json"));
@@ -293,6 +296,22 @@ export function versionFromRange(range: string): string | null {
   }
 }
 
+/** A dist-tag spec ("latest", "next", "beta"), which an install resolves to `wanted`. */
+function isDistTag(range: string): boolean {
+  return /^[a-z][\w.-]*$/i.test(range.trim()) && semver.validRange(range) === null;
+}
+
+/** Packages that `<dir>/package.json` declares only as peerDependencies. */
+function readPeerOnlyNames(dir: string): Set<string> {
+  try {
+    const pkg = JSON.parse(readText(path.join(dir, "package.json")) ?? "{}") as Record<string, object | undefined>;
+    const installed = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies };
+    return new Set(Object.keys(pkg.peerDependencies ?? {}).filter((name) => !(name in installed)));
+  } catch {
+    return new Set();
+  }
+}
+
 function hasCurrent(current: unknown): current is string {
   return typeof current === "string" && current.trim() !== "" && current !== "undefined";
 }
@@ -322,8 +341,8 @@ export function fillMissingCurrent<T extends OutdatedLike>(
     // 2.1.3, not 1.0.0); the range floor is only a fallback when `wanted` is unusable.
     const range = ranges.get(e.name);
     const wanted = typeof e.wanted === "string" ? semver.valid(e.wanted.trim()) : null;
-    const fromRange =
-      (range && wanted && semver.satisfies(wanted, range) ? wanted : null) ?? (range ? versionFromRange(range) : null);
+    const wantedFits = range && wanted && (semver.satisfies(wanted, range) || isDistTag(range));
+    const fromRange = wantedFits ? wanted : range ? versionFromRange(range) : null;
     if (fromRange) return { ...e, current: fromRange, currentSource: "package.json" as const };
     return { ...e, current: "" };
   });
@@ -340,12 +359,17 @@ export function formatCurrent(entry: { current?: string; currentSource?: Current
  * be outdated: without node_modules npm/pnpm list every uninstalled dependency, even one already
  * locked at `latest` ("ms: undefined -> 2.1.3 (latest 2.1.3)"), which inflated `debt` with
  * phantom patch work. Entries the package manager reported a `current` for are never dropped.
+ * A peer-only dependency with no known version (`"react": "*"`, not installed) is dropped too: it is a
+ * compatibility statement for the consuming app, not something this project is behind on.
  */
 export function normalizeOutdated<T extends OutdatedLike>(
   cwd: string,
   entries: T[]
 ): Array<T & { current: string; currentSource?: CurrentSource }> {
-  return fillMissingCurrent(cwd, entries).filter((e) => {
+  const filled = fillMissingCurrent(cwd, entries);
+  const peerOnly = filled.some((e) => !hasCurrent(e.current)) ? readPeerOnlyNames(cwd) : null;
+  return filled.filter((e) => {
+    if (!hasCurrent(e.current)) return !peerOnly?.has(e.name);
     if (!e.currentSource || !e.latest) return true;
     const latest = semver.valid(e.latest);
     return !(latest && semver.valid(e.current) && semver.gte(e.current, latest));

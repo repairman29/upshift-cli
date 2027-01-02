@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { writeFileSync, mkdirSync, rmSync, existsSync, readFileSync } from "fs";
+import { writeFileSync, mkdirSync, rmSync, existsSync, readFileSync, utimesSync } from "fs";
 import path from "path";
 import os from "os";
 import { runRollback, listBackups } from "./rollback.js";
@@ -222,6 +222,9 @@ describe("rollback", () => {
     createManifestBackup(TMP, [path.join(TMP, "package.json")]);
     // User edits package.json after the backup was taken
     writeFileSync(path.join(TMP, "package.json"), '{"name":"edited-by-hand"}');
+    // The edit can land in the same clock tick as the backup, so give it a clearly later mtime.
+    const editedAt = new Date(Date.now() + 2000);
+    utimesSync(path.join(TMP, "package.json"), editedAt, editedAt);
 
     vi.mocked(select).mockResolvedValueOnce(0);
     vi.mocked(confirm).mockResolvedValueOnce(false);

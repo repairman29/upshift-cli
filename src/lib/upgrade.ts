@@ -22,6 +22,7 @@ import {
 } from "./backup.js";
 import { sendTelemetry } from "./telemetry.js";
 import { installInterruptRollback, type InterruptGuard } from "./interrupt-guard.js";
+import { isDowngrade } from "./version-bump-kind.js";
 import { findPeerConflicts, formatPeerConflictHelp, toPeerConflictError, type PeerConflict } from "./peer-deps.js";
 import {
   resolvePackageManager,
@@ -31,6 +32,7 @@ import {
   runTests as runPmTests,
   reinstallDependencies,
   getAddCommand,
+  getDeclaredDependency,
 } from "./package-manager.js";
 
 export type UpgradeOptions = {
@@ -105,6 +107,8 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
 
     currentVersion = getCurrentVersion(options.cwd, options.packageName);
     targetVersion = target === "latest" ? await getLatestVersion(options.packageName, options.cwd) : target;
+    const installVersion =
+      target === "latest" ? resolveLatestInstallVersion(options.cwd, options.packageName, targetVersion) : target;
     const isMajor = currentVersion && targetVersion && isMajorBump(currentVersion, targetVersion);
 
     // Without --to the target is `latest`, which can skip whole majors (eslint 8 → 10 skips 9).
@@ -184,7 +188,7 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
     if (options.dryRun) {
       // A dry run must not write anything, including backups.
       spinner.succeed("Dry run complete");
-      const addCmd = getAddCommand(packageManager, options.packageName, target === "latest" ? undefined : target, {
+      const addCmd = getAddCommand(packageManager, options.packageName, installVersion, {
         ignoreScripts: options.ignoreScripts,
       });
       process.stdout.write(
@@ -261,7 +265,7 @@ export async function runUpgrade(options: UpgradeOptions): Promise<void> {
       await installPackage(
         options.cwd,
         options.packageName,
-        target === "latest" ? undefined : target,
+        installVersion,
         packageManager,
         options.ignoreScripts ? { ignoreScripts: true } : undefined
       );
@@ -500,6 +504,21 @@ function getCurrentVersion(cwd: string, packageName: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The version to hand the installer when the target is `latest`. A bare `npm install <pkg>` stays inside
+ * the range package.json already declares, so the resolved version must be explicit (or the `latest` tag
+ * when the lookup failed) for the install to match the announced plan.
+ *
+ * Returns undefined (bare install) when pinning would do harm: the declared version is newer than
+ * `latest` (a prerelease), or the spec is a workspace, alias, git or file reference that an explicit
+ * version would replace with a registry package.
+ */
+function resolveLatestInstallVersion(cwd: string, packageName: string, latest: string | null): string | undefined {
+  const declared = getDeclaredDependency(cwd, packageName)?.range;
+  if (declared && (/[:/]/.test(declared) || (latest && isDowngrade(declared, latest)))) return undefined;
+  return latest ?? "latest";
 }
 
 async function getLatestVersion(packageName: string, cwd: string): Promise<string | null> {

@@ -276,6 +276,69 @@ describe("upgrade without --to when latest skips majors", () => {
   });
 });
 
+describe("#83 upgrade without --to installs the resolved target", () => {
+  const PKG = "resend";
+
+  /** Mimics npm: a bare `npm install resend` stays inside the declared range, `resend@x` rewrites it. */
+  function setup(declared: string, latest: string | null = "6.51.3"): void {
+    writeJson(path.join(root, "package.json"), { name: "app", version: "1.0.0", dependencies: { [PKG]: declared } });
+    run.mockImplementation((async (_cmd: string, args: string[]) => {
+      const ok = (out = "") => ({ stdout: out, stderr: "", exitCode: 0 });
+      if (args[0] === "view" && args[2] === "version") {
+        if (latest === null) throw new Error("offline");
+        return ok(latest + "\n");
+      }
+      if (args[0] === "view" && args[2] === "versions") return ok(JSON.stringify(["4.8.0", "5.0.0", "6.51.3"]));
+      if (args[0] === "install" && args[1]?.startsWith(PKG)) {
+        const version = args[1].slice(PKG.length + 1) || "4.8.0";
+        writeJson(path.join(root, "package.json"), { name: "app", dependencies: { [PKG]: `^${version}` } });
+      }
+      return ok();
+    }) as unknown as typeof runCommand);
+  }
+  const upgrade = (extra: { toVersion?: string; dryRun?: boolean } = {}) =>
+    runUpgrade({ cwd: root, packageName: PKG, dryRun: false, yes: true, skipTests: true, ...extra });
+  const declaredNow = () => JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).dependencies[PKG];
+  const installSpec = () =>
+    (run.mock.calls as unknown as Call[]).find(([, a]) => a[0] === "install" && a[1]?.startsWith(PKG))?.[1][1];
+
+  it.each([undefined, "latest"])("moves ^4.0.0 to the announced major (--to %s)", async (toVersion) => {
+    setup("^4.0.0");
+    await upgrade({ toVersion });
+    expect(installSpec()).toBe("resend@6.51.3");
+    expect(declaredNow()).toBe("^6.51.3");
+  });
+
+  it("warns about the same version it installs", async () => {
+    setup("^4.0.0");
+    await upgrade();
+    expect(stdout).toContain("no --to given, so resend goes to latest (6.51.3) and skips 5.x");
+    expect(installSpec()).toBe("resend@6.51.3");
+  });
+
+  it("dry run prints the command with the resolved version", async () => {
+    setup("^4.0.0");
+    await upgrade({ dryRun: true });
+    expect(stdout).toContain("Command: npm install resend@6.51.3");
+  });
+
+  it("asks for the latest tag when the version lookup fails", async () => {
+    setup("^4.0.0", null);
+    await upgrade();
+    expect(installSpec()).toBe("resend@latest");
+  });
+
+  it.each([
+    ["a prerelease newer than latest", "^7.0.0-beta.1"],
+    ["a workspace link", "workspace:*"],
+    ["an npm alias", "npm:@acme/resend@^4.0.0"],
+  ])("does not replace %s with the registry's latest", async (_label, declared) => {
+    setup(declared);
+    await upgrade();
+    expect(installSpec()).toBe("resend");
+  });
+});
+
 describe("skippedMajors / getNewestInMajor / formatSkippedMajorsWarning", () => {
   it("lists majors strictly between current and target", () => {
     expect(skippedMajors("8.57.1", "10.17.0")).toEqual([9]);

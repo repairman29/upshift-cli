@@ -287,6 +287,57 @@ describe("fillMissingCurrent / normalizeOutdated", () => {
     expect(formatCurrent(e)).toBe("not installed");
   });
 
+  describe("#84 peerDependencies without node_modules or a lockfile", () => {
+    it.each([
+      [">=18", "18.0.0"],
+      [">18", "19.0.0"], // ">18" excludes every 18.x
+      ["~18.2.0", "18.2.0"],
+      ["^18.2.0", "18.2.0"],
+      ["18.x", "18.0.0"],
+      ["^17.0.0 || ^18.0.0", "17.0.0"],
+    ])("normalizes %s to %s", (range, floor) => {
+      write("package.json", { name: "lib", peerDependencies: { react: range } });
+      const [e] = normalizeOutdated(dir, [{ name: "react", latest: "19.3.1" }]);
+      expect(e).toMatchObject({ current: floor, currentSource: "package.json" });
+    });
+
+    it("uses the version an install would resolve when it is known", () => {
+      write("package.json", { name: "lib", peerDependencies: { react: "^18.2.0" } });
+      const [e] = normalizeOutdated(dir, [{ name: "react", wanted: "18.3.1", latest: "19.3.1" }]);
+      expect(e.current).toBe("18.3.1");
+    });
+
+    it("skips a peer already satisfied by latest, and a peer with no usable version", () => {
+      write("package.json", { name: "lib", peerDependencies: { react: ">=18", chalk: "*", ms: "<3" } });
+      expect(
+        normalizeOutdated(dir, [
+          { name: "react", wanted: "19.3.1", latest: "19.3.1" },
+          { name: "chalk", latest: "6.0.1" },
+          { name: "ms", latest: "2.1.3" },
+        ])
+      ).toEqual([]);
+    });
+
+    it("prefers the devDependencies range over the peer range", () => {
+      write("package.json", {
+        name: "lib",
+        peerDependencies: { react: ">=17" },
+        devDependencies: { react: "^18.2.0" },
+      });
+      expect(normalizeOutdated(dir, [{ name: "react", latest: "19.3.1" }])[0].current).toBe("18.2.0");
+    });
+
+    it("resolves a dist-tag range to wanted instead of an empty current", () => {
+      write("package.json", { dependencies: { a: "latest", b: "next" } });
+      expect(
+        normalizeOutdated(dir, [
+          { name: "a", wanted: "2.0.0", latest: "2.0.0" },
+          { name: "b", wanted: "1.5.0", latest: "2.0.0" },
+        ])
+      ).toEqual([{ name: "b", wanted: "1.5.0", latest: "2.0.0", current: "1.5.0", currentSource: "package.json" }]);
+    });
+  });
+
   it("never touches a current the package manager reported, and never drops those entries", () => {
     write("package.json", OLIVE_PACKAGE_JSON);
     write("package-lock.json", OLIVE_NPM_LOCK);
