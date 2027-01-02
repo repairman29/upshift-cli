@@ -1,6 +1,11 @@
+import { parseGithubRepo } from "../lib/github-repo.js";
 import { Command } from "commander";
 import chalk from "chalk";
 import ora from "ora";
+import * as path from "path";
+import semver from "semver";
+import { writeJson, writeJsonError } from "../lib/json-output.js";
+import { createPackageResolver } from "../lib/resolved-package.js";
 import { fetchWithRetry, fetchWithTimeout, isTimeoutError } from "../lib/http.js";
 
 interface NpmPackageData {
@@ -23,7 +28,7 @@ export function changelogCommand(): Command {
   return new Command("changelog")
     .description("Fetch release notes for a package between two versions")
     .argument("<package>", "Package name (e.g. react, next, vue)")
-    .option("--from <version>", "Starting version (default: currently installed)")
+    .option("--from <version>", "Starting version (default: installed or locked version)")
     .option("--to <version>", "Target version (default: latest)")
     .option("--cwd <path>", "Project directory (to detect installed version)", process.cwd())
     .option("--json", "Output as JSON")
@@ -35,7 +40,7 @@ export function changelogCommand(): Command {
         // Detect installed version if --from not specified
         let fromVersion = options.from;
         if (!fromVersion) {
-          fromVersion = await getInstalledVersion(packageName, options.cwd);
+          fromVersion = getCurrentVersion(packageName, path.resolve(options.cwd));
         }
 
         // Fetch npm metadata to get GitHub URL
@@ -46,6 +51,14 @@ export function changelogCommand(): Command {
         const toVersion = options.to ?? (await getLatestVersion(packageName));
 
         spinner.stop();
+
+        // Extract owner/repo from GitHub URL
+        const match = repoUrl ? parseGithubRepo(repoUrl) : null;
+
+        if (options.json && !match) {
+          writeJson({ package: packageName, from: fromVersion, to: toVersion, repository: null, releases: [] });
+          return;
+        }
 
         if (!repoUrl) {
           // Fallback: show npm changelog link
@@ -61,16 +74,17 @@ export function changelogCommand(): Command {
           return;
         }
 
-        // Extract owner/repo from GitHub URL
-        const match = repoUrl.match(/github\.com[/:]([^/]+)\/([^/.]+)/);
         if (!match) {
           console.log(chalk.yellow(`  Could not parse GitHub URL: ${repoUrl}`));
           return;
         }
-        const [, owner, repo] = match;
+        const { owner, repo } = match;
 
-        // Fetch releases from GitHub API
-        const releases = await fetchGithubReleases(owner, repo, parseInt(options.limit, 10) || 10);
+        const limit = parseInt(options.limit, 10) || 10;
+        const fetched = await fetchGithubReleases(owner, repo, packageName, fromVersion);
+        const releases = releasesInRange(fetched, packageName, fromVersion, toVersion)
+          .filter((r) => options.json || !r.prerelease)
+          .slice(0, limit);
 
         if (options.json) {
           process.stdout.write(
@@ -95,14 +109,16 @@ export function changelogCommand(): Command {
         console.log("");
 
         if (releases.length === 0) {
-          console.log(chalk.gray("  No releases found on GitHub. Check the repository directly."));
+          console.log(
+            chalk.gray(
+              `  No GitHub releases found between ${fromVersion ?? "the first release"} and ${toVersion} (checked the newest ${fetched.length}).`
+            )
+          );
           console.log("");
           return;
         }
 
-        let shown = 0;
         for (const release of releases) {
-          if (release.prerelease) continue;
           const date = release.published_at
             ? new Date(release.published_at).toLocaleDateString("en-US", {
                 month: "short",
@@ -125,29 +141,54 @@ export function changelogCommand(): Command {
             }
           }
           console.log("");
-          shown++;
-          if (shown >= (parseInt(options.limit, 10) || 10)) break;
         }
 
         console.log(chalk.gray(`  Full releases: https://github.com/${owner}/${repo}/releases`));
         console.log("");
       } catch (err) {
         spinner.fail("Changelog fetch failed");
-        console.error(err instanceof Error ? err.message : String(err));
+        if (options.json) writeJsonError(err, "CHANGELOG_FAILED");
+        else console.error(err instanceof Error ? err.message : String(err));
         process.exit(1);
       }
     });
 }
 
-async function getInstalledVersion(packageName: string, cwd: string): Promise<string | undefined> {
-  try {
-    const fs = await import("fs");
-    const path = await import("path");
-    const instPkg = JSON.parse(fs.readFileSync(path.join(cwd, "node_modules", packageName, "package.json"), "utf8"));
-    return instPkg.version;
-  } catch {
-    return undefined;
-  }
+/** The installed or locked version; undefined when only a range (or nothing) is known. */
+function getCurrentVersion(packageName: string, cwd: string): string | undefined {
+  const resolved = createPackageResolver(cwd)(packageName, "");
+  return resolved.source === "range" ? undefined : resolved.version;
+}
+
+/**
+ * The version a release tag stands for: "v1.2.3", "1.2", "pkg@1.2.3", "pkg-v1.2.3". Null when the
+ * tag has no version, or names another package ("other@1.2.3" in a monorepo).
+ */
+function releaseVersion(tag: string, packageName: string): string | null {
+  const at = tag.lastIndexOf("@");
+  if (at > 0 && tag.slice(0, at) !== packageName) return null;
+  const m = /(?:^|[@/_-])v?(\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?)(?:\+\S*)?$/.exec(tag);
+  return m ? (semver.valid(m[1]) ?? semver.coerce(m[1])?.version ?? null) : null;
+}
+
+function bound(version: string | undefined): string | null {
+  return version ? (semver.valid(version) ?? semver.coerce(version)?.version ?? null) : null;
+}
+
+/** Releases after `from`, up to and including `to`. Unfiltered when no tag carries a version. */
+function releasesInRange(
+  releases: GithubRelease[],
+  packageName: string,
+  from: string | undefined,
+  to: string
+): GithubRelease[] {
+  const low = bound(from);
+  const high = bound(to);
+  if (!releases.some((r) => /\d/.test(r.tag_name))) return releases;
+  return releases.filter((r) => {
+    const version = releaseVersion(r.tag_name, packageName);
+    return version && (!low || semver.gt(version, low)) && (!high || semver.lte(version, high));
+  });
 }
 
 async function fetchNpmMeta(packageName: string): Promise<NpmPackageData> {
@@ -172,7 +213,32 @@ function extractGithubUrl(meta: NpmPackageData): string | null {
   return null;
 }
 
-async function fetchGithubReleases(owner: string, repo: string, limit: number): Promise<GithubRelease[]> {
+const RELEASES_PER_PAGE = 100;
+const MAX_RELEASE_PAGES = 3;
+
+/** Newest releases first, paging back (bounded) until the page that reaches `from`. */
+async function fetchGithubReleases(
+  owner: string,
+  repo: string,
+  packageName: string,
+  from: string | undefined
+): Promise<GithubRelease[]> {
+  const low = bound(from);
+  const all: GithubRelease[] = [];
+  for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
+    const batch = await fetchReleasePage(owner, repo, page);
+    all.push(...batch);
+    if (batch.length < RELEASES_PER_PAGE || !low) break;
+    const oldest = batch
+      .map((r) => releaseVersion(r.tag_name, packageName))
+      .filter((v) => v !== null)
+      .at(-1);
+    if (oldest && semver.lte(oldest, low)) break;
+  }
+  return all;
+}
+
+async function fetchReleasePage(owner: string, repo: string, page: number): Promise<GithubRelease[]> {
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
@@ -183,7 +249,7 @@ async function fetchGithubReleases(owner: string, repo: string, limit: number): 
   let res: Response;
   try {
     res = await fetchWithTimeout(
-      `https://api.github.com/repos/${owner}/${repo}/releases?per_page=${Math.min(limit * 2, 30)}`,
+      `https://api.github.com/repos/${owner}/${repo}/releases?per_page=${RELEASES_PER_PAGE}&page=${page}`,
       { headers }
     );
   } catch (err) {

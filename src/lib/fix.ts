@@ -1,3 +1,4 @@
+import { parseGithubRepo } from "./github-repo.js";
 import chalk from "chalk";
 import ora from "ora";
 import { existsSync, readFileSync, writeFileSync } from "fs";
@@ -667,13 +668,6 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function extractGithubOwnerRepo(repoUrl: string | undefined): { owner: string; repo: string } | null {
-  if (!repoUrl) return null;
-  const match = repoUrl.match(/github\.com[/:]([^/]+)\/([^/.#?]+)/);
-  if (!match) return null;
-  return { owner: match[1], repo: match[2] };
-}
-
 function isReleaseInWindow(tagName: string, fromVersion: string | undefined, toVersion: string): boolean {
   const v = semver.coerce(tagName);
   const to = semver.coerce(toVersion);
@@ -715,7 +709,7 @@ export async function fetchChangelogEvidence(
   }
 
   // 2. Otherwise query public npm registry metadata
-  if (!extractGithubOwnerRepo(repoUrl)) {
+  if (!parseGithubRepo(repoUrl ?? "")) {
     try {
       const encoded = packageName.startsWith("@")
         ? `@${encodeURIComponent(packageName.slice(1))}`
@@ -737,7 +731,7 @@ export async function fetchChangelogEvidence(
     }
   }
 
-  const gh = extractGithubOwnerRepo(repoUrl);
+  const gh = parseGithubRepo(repoUrl ?? "");
   if (!gh) return null;
 
   const headers: Record<string, string> = { Accept: "application/vnd.github+json" };

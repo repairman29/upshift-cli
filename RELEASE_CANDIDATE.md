@@ -1,6 +1,6 @@
-# 0.6.0 release candidate
+# 0.6.x release status
 
-**Status: hardened for pure Apache-2.0 open-source release, not yet published to npm.** npm `latest` remains 0.5.9 until the Release workflow is dispatched manually on `main`.
+**Status: published.** npm `latest` is 0.6.1 (checked 2027-01-02 with `npm view upshift-cli dist-tags`). Changes merged since then are listed under "Unreleased" in the [CHANGELOG](CHANGELOG.md).
 
 Merging does not publish. [`scripts/publish-guard.mjs`](scripts/publish-guard.mjs) blocks `npm publish` unless the Release workflow was started manually via `workflow_dispatch` on `main`. Full release steps are in [docs/LAUNCH.md](docs/LAUNCH.md#publish).
 
@@ -40,7 +40,7 @@ unshare -rn sh -c 'ip link set lo up && npm run test:unit'
 - **Content rules:** Rejects private keys, npm/GitHub/AI/Stripe/AWS/Google/Slack/Tailscale tokens, JWTs, RFC1918 and CGNAT private IPs, `.ts.net` tailnet hosts, and `/home/...` or `/Users/...` paths.
 - **Lifecycle wiring:** Runs automatically via `prepack` on every `npm pack` and `npm publish`.
 
-## Before publishing
+## Before publishing the next version
 
 - [ ] GitHub Actions CI (`ubuntu-latest` on Node 22, Node 24, and Node 20.17.0 runtime smoke test) is green on the pull request.
 - [ ] Run the Release workflow manually on `main`, then verify with the post-release smoke tests in [docs/LAUNCH.md](docs/LAUNCH.md#3-after-the-release-smoke-tests).
